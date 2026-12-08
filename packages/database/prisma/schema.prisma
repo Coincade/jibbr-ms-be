@@ -36,6 +36,10 @@ model User {
   birthday                 DateTime?
   designation              String?                    @db.VarChar(128)
   tokenVersion             Int                         @default(0)
+  /// Unused allowance from the first billing pass. Questions are not blocked by this number.
+  aiTokenBalance           Int                         @default(100000)
+  /// Running total of billed tokens. Cache hits add nothing. There is no cap.
+  aiTokensUsed             Int                         @default(0)
   createdAt                DateTime                    @default(now())
   image                    String?
   updatedAt                DateTime                    @default(now()) @updatedAt

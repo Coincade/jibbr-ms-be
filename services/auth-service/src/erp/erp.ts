@@ -176,6 +176,8 @@ export interface AskPayload {
   history: { role: 'user' | 'assistant'; content: string }[];
   conversation_id?: string;
   attachment_ids?: string[];
+  /** Omitted means flash. Only `flash` and `pro` are forwarded. */
+  model?: 'flash' | 'pro';
 }
 
 export function sanitizeAskBody(input: unknown): { ok: true; body: AskPayload } | { ok: false; message: string } {
@@ -203,7 +205,31 @@ export function sanitizeAskBody(input: unknown): { ok: true; body: AskPayload } 
     body.conversation_id = conversationId;
     body.attachment_ids = attachmentIds;
   }
+  if (row.model === 'flash' || row.model === 'pro') body.model = row.model;
   return { ok: true, body };
+}
+
+/** Billed tokens from a finished ask. A cache hit is 0. Other statuses are not billed. */
+export function billedTokensFromUpstream(status: number, contentType: string, body: string): number {
+  if (status === 500) return billedFromPayload(tryJson(body));
+  if (status !== 200 || !contentType.toLowerCase().includes('text/event-stream')) return 0;
+  let billed = 0;
+  let cached = false;
+  for (const block of body.replace(/\r\n/g, '\n').split('\n\n')) {
+    let event = 'message';
+    const data: string[] = [];
+    for (const line of block.split('\n')) {
+      if (line.startsWith('event:')) event = line.slice(6).trim();
+      else if (line.startsWith('data:')) data.push(line.slice(5).trim());
+    }
+    if ((event !== 'done' && event !== 'error') || data.length === 0) continue;
+    const payload = tryJson(data.join(''));
+    if (!payload || typeof payload !== 'object') continue;
+    if ((payload as { cached?: unknown }).cached === true) cached = true;
+    const next = billedFromPayload(payload);
+    if (next > 0) billed = next;
+  }
+  return cached ? 0 : billed;
 }
 
 export function erpStatusFromSse(raw: string): '' | 'connect' {
@@ -332,6 +358,56 @@ function isEventStream(result: Omit<AskForwardResult, 'disconnected'>): boolean 
   return result.status === 200 && result.contentType.toLowerCase().includes('text/event-stream');
 }
 
+/**
+ * Forwards an upload, list, or delete to Enterprise AI.
+ * The ERP access token is attached when this person is connected. A file still goes through without it.
+ */
+export async function forwardUpload(options: {
+  userId: string;
+  repo: ErpRepository;
+  config: ErpConfig | null;
+  ragBase: string;
+  method: 'GET' | 'POST' | 'DELETE';
+  path: string;
+  contentType?: string;
+  body?: Uint8Array;
+  fetchImpl?: typeof fetch;
+  now?: Date;
+  signal?: AbortSignal;
+}): Promise<AskForwardResult> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const now = options.now ?? new Date();
+  const prepared = await erpBearerForAsk(options.userId, options.repo, options.config, fetchImpl, now);
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (prepared.token) headers.Authorization = `Bearer ${prepared.token}`;
+  if (options.contentType) headers['Content-Type'] = options.contentType;
+  const response = await fetchImpl(`${options.ragBase.replace(/\/$/, '')}${options.path}`, {
+    method: options.method,
+    headers,
+    body: options.body,
+    signal: options.signal,
+  });
+  const raw = await response.text();
+  const contentType = response.headers.get('content-type') || 'application/json';
+  return { status: response.status, contentType, body: raw, disconnected: prepared.disconnected };
+}
+
+/** Health has no token. The renderer calls this proxy instead of Enterprise AI. */
+export async function forwardAssistantHealth(options: {
+  ragBase: string;
+  fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
+}): Promise<AskForwardResult> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const response = await fetchImpl(`${options.ragBase.replace(/\/$/, '')}/health`, {
+    headers: { Accept: 'application/json' },
+    signal: options.signal,
+  });
+  const raw = await response.text();
+  const contentType = response.headers.get('content-type') || 'application/json';
+  return { status: response.status, contentType, body: raw, disconnected: false };
+}
+
 export async function disconnectErp(userId: string, repo: ErpRepository, config: ErpConfig, fetchImpl: typeof fetch = fetch): Promise<void> {
   const row = await repo.findByUser(userId);
   if (!row) return;
@@ -425,6 +501,23 @@ function errorText(payload: unknown, fallback: string): string {
 
 function historyRole(value: unknown): 'user' | 'assistant' | null {
   return value === 'user' || value === 'assistant' ? value : null;
+}
+
+function tryJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function billedFromPayload(payload: unknown): number {
+  if (!payload || typeof payload !== 'object') return 0;
+  const usage = (payload as { token_usage?: unknown }).token_usage;
+  if (!usage || typeof usage !== 'object') return 0;
+  const billed = (usage as { billed_tokens?: unknown }).billed_tokens;
+  if (typeof billed !== 'number' || !Number.isFinite(billed) || billed <= 0) return 0;
+  return Math.floor(billed);
 }
 
 function text(value: unknown): string {

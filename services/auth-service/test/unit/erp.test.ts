@@ -5,7 +5,9 @@ import {
   buildAuthorizeUrl,
   completeCallback,
   disconnectErp,
+  billedTokensFromUpstream,
   forwardAsk,
+  forwardUpload,
   newOauthState,
   parseWhoami,
   publicStatus,
@@ -216,6 +218,28 @@ describe('ERP ask forward', () => {
         attachment_ids: ['b', 'c', 'd', 'e', 'f'],
       },
     });
+    expect(sanitizeAskBody({ question: 'leave policy', history: [], model: 'pro' }).ok && true).toBe(true);
+    const pro = sanitizeAskBody({ question: 'leave policy', history: [], model: 'pro' });
+    expect(pro.ok && pro.body.model).toBe('pro');
+    const dropped = sanitizeAskBody({ question: 'leave policy', history: [], model: 'turbo' });
+    expect(dropped.ok && dropped.body.model).toBeUndefined();
+  });
+
+  it('bills a finished ask and a failed model run, and skips a cache hit', () => {
+    const done = [
+      'event: token\ndata: {"text":"Hello"}\n\n',
+      'event: done\ndata: {"cached":false,"model":"pro","token_usage":{"billed_tokens":60}}\n\n',
+    ].join('');
+    expect(billedTokensFromUpstream(200, 'text/event-stream', done)).toBe(60);
+    const cached = 'event: done\ndata: {"cached":true,"token_usage":{"billed_tokens":40}}\n\n';
+    expect(billedTokensFromUpstream(200, 'text/event-stream', cached)).toBe(0);
+    const failed = 'event: error\ndata: {"detail":"connection to the model failed","token_usage":{"billed_tokens":12}}\n\n';
+    expect(billedTokensFromUpstream(200, 'text/event-stream', failed)).toBe(12);
+    expect(billedTokensFromUpstream(500, 'application/json', JSON.stringify({
+      detail: 'Search failed',
+      token_usage: { billed_tokens: 9 },
+    }))).toBe(9);
+    expect(billedTokensFromUpstream(429, 'application/json', '{"detail":"busy"}')).toBe(0);
   });
 
   it('sends the ERP access token to Local Rag and not the Jibbr session', async () => {
@@ -340,5 +364,59 @@ describe('ERP ask forward', () => {
     expect(result.disconnected).toBe(true);
     expect(result.body).toContain('Connect HIRECT ERP.');
     expect(await repo.findByUser('user-1')).toBeNull();
+  });
+
+  it('forwards a file upload with no ERP link and no bearer', async () => {
+    const repo = memoryRepo();
+    let authorization: string | null = 'set';
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      authorization = new Headers(init?.headers).get('Authorization');
+      expect(String(input)).toBe('http://192.168.1.15:8000/api/uploads');
+      expect(init?.method).toBe('POST');
+      return new Response(JSON.stringify({ id: 'file_1', status: 'ready' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+    const result = await forwardUpload({
+      userId: 'user-1',
+      repo,
+      config,
+      ragBase: 'http://192.168.1.15:8000',
+      method: 'POST',
+      path: '/api/uploads',
+      contentType: 'multipart/form-data; boundary=x',
+      body: new Uint8Array([1]),
+      fetchImpl,
+      now,
+    });
+    expect(authorization).toBeNull();
+    expect(result.status).toBe(200);
+    expect(result.disconnected).toBe(false);
+  });
+
+  it('forwards an upload with the ERP access token', async () => {
+    const repo = memoryRepo();
+    repo.rows.set('user-1', linked(later));
+    let authorization: string | null = null;
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      authorization = new Headers(init?.headers).get('Authorization');
+      expect(String(input)).toBe('http://192.168.1.15:8000/api/uploads?conversation_id=chat_8f3a91c2');
+      expect(init?.method).toBe('GET');
+      return new Response(JSON.stringify({ uploads: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }) as typeof fetch;
+    const result = await forwardUpload({
+      userId: 'user-1',
+      repo,
+      config,
+      ragBase: 'http://192.168.1.15:8000',
+      method: 'GET',
+      path: '/api/uploads?conversation_id=chat_8f3a91c2',
+      fetchImpl,
+      now,
+    });
+    expect(authorization).toBe('Bearer erp-access');
+    expect(result.status).toBe(200);
+    expect(result.disconnected).toBe(false);
   });
 });
