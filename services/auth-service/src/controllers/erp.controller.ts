@@ -16,6 +16,8 @@ import {
   type ErpConfig,
 } from '../erp/erp.js';
 import { aiUsage as aiUsageStore, erpRepository } from '../erp/store.js';
+import { aiChats } from '../erp/chat-store.js';
+import { sanitizeAiChat } from '../erp/chats.js';
 
 export const connectErp = async (req: Request, res: Response) => {
   const userId = req.user?.id;
@@ -246,6 +248,32 @@ async function proxyEnterprise(
 }
 
 class UploadTooLargeError extends Error {}
+
+export const listAiChats = async (req: Request, res: Response) => {
+  const userId = req.user?.id;
+  if (!userId) return res.status(401).json({ status: 401, message: 'Unauthorized' });
+  const conversations = await aiChats.list(userId);
+  return res.json({ conversations });
+};
+
+export const saveAiChat = async (req: Request, res: Response) => {
+  const userId = req.user?.id;
+  if (!userId) return res.status(401).json({ status: 401, message: 'Unauthorized' });
+  const id = firstParam(req.params.id);
+  const parsed = sanitizeAiChat(typeof id === 'string' ? id : '', req.body);
+  if (!parsed.ok) return res.status(400).json({ detail: parsed.message });
+  const saved = await aiChats.save(userId, parsed.chat);
+  if (!saved) return res.status(404).json({ detail: 'That chat belongs to another account.' });
+  return res.json(saved);
+};
+
+export const removeAiChat = async (req: Request, res: Response) => {
+  const userId = req.user?.id;
+  if (!userId) return res.status(401).json({ status: 401, message: 'Unauthorized' });
+  const id = firstParam(req.params.id);
+  if (typeof id === 'string' && id) await aiChats.remove(userId, id);
+  return res.status(204).send();
+};
 
 function firstParam(value: unknown): unknown {
   return Array.isArray(value) ? value[0] : value;

@@ -19,7 +19,7 @@ export const createAuthApp = ({
   app.use(cors({
     exposedHeaders: ['X-Ai-Tokens-Used', 'X-Erp-Connected'],
   }));
-  app.use(express.json());
+  app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: false }));
 
   if (viewsPath) {

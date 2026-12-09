@@ -7,6 +7,9 @@ import {
   deleteErpUpload,
   disconnectErpSession,
   erpStatus,
+  listAiChats,
+  removeAiChat,
+  saveAiChat,
   getErpUpload,
   listErpUploads,
   uploadToErp,
@@ -26,5 +29,8 @@ router.post('/uploads', protect, uploadToErp as unknown as RequestHandler);
 router.get('/uploads', protect, listErpUploads as unknown as RequestHandler);
 router.get('/uploads/:id', protect, getErpUpload as unknown as RequestHandler);
 router.delete('/uploads/:id', protect, deleteErpUpload as unknown as RequestHandler);
+router.get('/conversations', protect, listAiChats as unknown as RequestHandler);
+router.put('/conversations/:id', protect, saveAiChat as unknown as RequestHandler);
+router.delete('/conversations/:id', protect, removeAiChat as unknown as RequestHandler);
 
 export default router;

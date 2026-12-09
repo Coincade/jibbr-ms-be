@@ -70,6 +70,20 @@ model User {
   collaborationGroupAuditLogs CollaborationGroupAuditLog[]
   huddleSessionsStarted      HuddleSession[]
   erpLink                    ErpLink?
+  aiChats                    AiChat[]
+}
+
+/// One Jibbr AI chat for a user. The id is also the Enterprise AI conversation id.
+model AiChat {
+  id        String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  payload   Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime
+
+  @@index([userId, updatedAt])
 }
 
 /// ERP consent for one Jibbr user. The tokens are not the Jibbr session.
@@ -127,6 +141,8 @@ model Workspace {
   isActive               Boolean   @default(true)
   deletedAt              DateTime?
   fileAttachmentsEnabled Boolean   @default(true)
+  fileUploadMaxMb        Int       @default(2)
+  allowedFileTypes       String[]  @default(["images", "pdf", "word", "spreadsheets", "presentations"])
   channels               Channel[]
   members                Member[]
   conversations          Conversation[]
