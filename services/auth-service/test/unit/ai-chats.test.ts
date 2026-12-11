@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sanitizeAiChat } from '../../src/erp/chats.js';
+import { sanitizeAiChat } from '../../src/ai/chats.js';
 
 describe('sanitizeAiChat', () => {
   it('keeps a committed turn and drops an in-progress upload', () => {

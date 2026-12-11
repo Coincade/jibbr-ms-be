@@ -1,0 +1,101 @@
+import { describe, expect, it } from 'vitest';
+import {
+  billedTokensFromUpstream,
+  forwardAsk,
+  forwardUpload,
+  sanitizeAskBody,
+} from '../../src/ai/assistant.js';
+
+describe('Enterprise AI forward', () => {
+  it('keeps only the ask fields', () => {
+    expect(sanitizeAskBody({
+      question: 'who is vikram?',
+      history: [{ role: 'user', content: 'earlier', extra: true }, { role: 'nope', content: 'x' }],
+      conversation_id: 'chat-1',
+      attachment_ids: ['a', 'b', 'c', 'd', 'e', 'f'],
+      authorization: 'Bearer jibbr',
+    })).toEqual({
+      ok: true,
+      body: {
+        question: 'who is vikram?',
+        history: [{ role: 'user', content: 'earlier' }],
+        conversation_id: 'chat-1',
+        attachment_ids: ['b', 'c', 'd', 'e', 'f'],
+      },
+    });
+    const pro = sanitizeAskBody({ question: 'leave policy', history: [], model: 'pro' });
+    expect(pro.ok && pro.body.model).toBe('pro');
+    const dropped = sanitizeAskBody({ question: 'leave policy', history: [], model: 'turbo' });
+    expect(dropped.ok && dropped.body.model).toBeUndefined();
+  });
+
+  it('bills a finished ask and a failed model run, and skips a cache hit', () => {
+    const done = [
+      'event: token\ndata: {"text":"Hello"}\n\n',
+      'event: done\ndata: {"cached":false,"model":"pro","token_usage":{"billed_tokens":60}}\n\n',
+    ].join('');
+    expect(billedTokensFromUpstream(200, 'text/event-stream', done)).toBe(60);
+    const cached = 'event: done\ndata: {"cached":true,"token_usage":{"billed_tokens":40}}\n\n';
+    expect(billedTokensFromUpstream(200, 'text/event-stream', cached)).toBe(0);
+    const failed = 'event: error\ndata: {"detail":"connection to the model failed","token_usage":{"billed_tokens":12}}\n\n';
+    expect(billedTokensFromUpstream(200, 'text/event-stream', failed)).toBe(12);
+    expect(billedTokensFromUpstream(500, 'application/json', JSON.stringify({
+      detail: 'Search failed',
+      token_usage: { billed_tokens: 9 },
+    }))).toBe(9);
+    expect(billedTokensFromUpstream(429, 'application/json', '{"detail":"busy"}')).toBe(0);
+  });
+
+  it('asks Enterprise AI with no Authorization header', async () => {
+    const calls: { url: string; authorization: string | null; bypass: string | null }[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      calls.push({
+        url: String(input),
+        authorization: headers.get('Authorization'),
+        bypass: headers.get('X-Bypass-Cache'),
+      });
+      return new Response('event: done\ndata: {"route":"documents","erp_status":"","cached":false}\n\n', {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    }) as typeof fetch;
+
+    const result = await forwardAsk({
+      ragBase: 'http://192.168.1.15:8000',
+      body: { question: 'How long is the daily working day?', history: [] },
+      bypassCache: true,
+      fetchImpl,
+    });
+
+    expect(calls).toEqual([{
+      url: 'http://192.168.1.15:8000/api/ask/stream',
+      authorization: null,
+      bypass: '1',
+    }]);
+    expect(result.body).not.toContain('Bearer');
+  });
+
+  it('uploads a chat file with no Authorization header', async () => {
+    let authorization: string | null = 'set';
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      authorization = new Headers(init?.headers).get('Authorization');
+      expect(String(input)).toBe('http://192.168.1.15:8000/api/uploads');
+      expect(init?.method).toBe('POST');
+      return new Response(JSON.stringify({ id: 'file_1', status: 'ready' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+    const result = await forwardUpload({
+      ragBase: 'http://192.168.1.15:8000',
+      method: 'POST',
+      path: '/api/uploads',
+      contentType: 'multipart/form-data; boundary=x',
+      body: new Uint8Array([1]),
+      fetchImpl,
+    });
+    expect(authorization).toBeNull();
+    expect(result.status).toBe(200);
+  });
+});

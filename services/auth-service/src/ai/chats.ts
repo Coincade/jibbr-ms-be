@@ -9,12 +9,8 @@ const MAX_CONTEXT_TEXT = 8_000;
 const CHAT_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const ROUTES = new Set([
   'documents',
-  'employees',
-  'both',
   'uploads',
   'uploads+documents',
-  'uploads+employees',
-  'uploads+both',
   'general',
 ]);
 

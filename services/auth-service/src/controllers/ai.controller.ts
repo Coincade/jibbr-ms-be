@@ -1,57 +1,18 @@
 import { Request, Response } from 'express';
 import {
-  ErpConfigError,
   billedTokensFromUpstream,
-  beginConnect,
-  completeCallback,
-  disconnectErp,
-  erpConfigFromEnv,
   forwardAsk,
   forwardAssistantHealth,
   forwardUpload,
-  publicStatus,
   ragApiBaseFromEnv,
   sanitizeAskBody,
   type AskForwardResult,
-  type ErpConfig,
-} from '../erp/erp.js';
-import { aiUsage as aiUsageStore, erpRepository } from '../erp/store.js';
-import { aiChats } from '../erp/chat-store.js';
-import { sanitizeAiChat } from '../erp/chats.js';
+} from '../ai/assistant.js';
+import { aiUsage as aiUsageStore } from '../ai/usage.js';
+import { aiChats } from '../ai/chat-store.js';
+import { sanitizeAiChat } from '../ai/chats.js';
 
-export const connectErp = async (req: Request, res: Response) => {
-  const userId = req.user?.id;
-  if (!userId) return res.status(401).json({ status: 401, message: 'Unauthorized' });
-  try {
-    const url = await beginConnect(userId, erpRepository, erpConfigFromEnv());
-    return res.json({ url });
-  } catch (error) {
-    if (error instanceof ErpConfigError) return res.status(503).json({ message: error.message });
-    return res.status(500).json({ message: 'Could not start HIRECT sign-in.' });
-  }
-};
-
-export const erpStatus = async (req: Request, res: Response) => {
-  const userId = req.user?.id;
-  if (!userId) return res.status(401).json({ status: 401, message: 'Unauthorized' });
-  const row = await erpRepository.findByUser(userId);
-  return res.json(publicStatus(row));
-};
-
-export const disconnectErpSession = async (req: Request, res: Response) => {
-  const userId = req.user?.id;
-  if (!userId) return res.status(401).json({ status: 401, message: 'Unauthorized' });
-  try {
-    await disconnectErp(userId, erpRepository, erpConfigFromEnv());
-    return res.json(publicStatus(null));
-  } catch (error) {
-    if (error instanceof ErpConfigError) return res.status(503).json({ message: error.message });
-    const message = error instanceof Error && error.message ? error.message : 'HIRECT could not be disconnected.';
-    return res.status(502).json({ message });
-  }
-};
-
-export const askErp = async (req: Request, res: Response) => {
+export const askAi = async (req: Request, res: Response) => {
   const userId = req.user?.id;
   if (!userId) return res.status(401).json({ status: 401, message: 'Unauthorized' });
   const parsed = sanitizeAskBody(req.body);
@@ -63,16 +24,7 @@ export const askErp = async (req: Request, res: Response) => {
   };
   res.on('close', onClose);
   try {
-    let config: ErpConfig | null = null;
-    try {
-      config = erpConfigFromEnv();
-    } catch (error) {
-      if (!(error instanceof ErpConfigError)) throw error;
-    }
     const result = await forwardAsk({
-      userId,
-      repo: erpRepository,
-      config,
       ragBase: ragApiBaseFromEnv(),
       body: parsed.body,
       bypassCache: req.get('X-Bypass-Cache') === '1',
@@ -91,27 +43,13 @@ export const askErp = async (req: Request, res: Response) => {
     res.status(result.status);
     res.setHeader('Content-Type', result.contentType);
     res.setHeader('Cache-Control', 'no-cache, no-transform');
-    if (result.disconnected) res.setHeader('X-Erp-Connected', '0');
     if (tokensUsed != null) res.setHeader('X-Ai-Tokens-Used', String(tokensUsed));
     return res.send(result.body);
-  } catch (error) {
+  } catch {
     if (abort.signal.aborted || res.writableEnded) return;
-    if (error instanceof ErpConfigError) return res.status(503).json({ detail: error.message });
     return res.status(502).json({ detail: 'The assistant could not be reached.' });
   } finally {
     res.off('close', onClose);
-  }
-};
-
-export const erpCallback = async (req: Request, res: Response) => {
-  try {
-    const result = await completeCallback(req.query as Record<string, unknown>, erpRepository, erpConfigFromEnv());
-    return res.status(result.status).type('html').send(result.html);
-  } catch (error) {
-    if (error instanceof ErpConfigError) {
-      return res.status(503).type('html').send('<p>HIRECT ERP login is not configured.</p>');
-    }
-    return res.status(500).type('html').send('<p>HIRECT sign-in could not be finished.</p>');
   }
 };
 
@@ -137,7 +75,7 @@ export const assistantHealth = async (req: Request, res: Response) => {
   }));
 };
 
-export const uploadToErp = async (req: Request, res: Response) => {
+export const uploadToAi = async (req: Request, res: Response) => {
   const contentType = req.get('content-type') || '';
   if (!contentType.toLowerCase().includes('multipart/form-data')) {
     return res.status(400).json({ detail: 'That file could not be uploaded.' });
@@ -153,9 +91,6 @@ export const uploadToErp = async (req: Request, res: Response) => {
   }
   if (body.byteLength === 0) return res.status(400).json({ detail: 'That file could not be uploaded.' });
   await proxyEnterprise(req, res, 'The file could not be uploaded.', (signal) => forwardUpload({
-    userId: req.user?.id || '',
-    repo: erpRepository,
-    config: optionalErpConfig(),
     ragBase: ragApiBaseFromEnv(),
     method: 'POST',
     path: '/api/uploads',
@@ -165,13 +100,10 @@ export const uploadToErp = async (req: Request, res: Response) => {
   }));
 };
 
-export const listErpUploads = async (req: Request, res: Response) => {
+export const listAiUploads = async (req: Request, res: Response) => {
   const conversationId = conversationIdFrom(req.query.conversation_id);
   if (!conversationId) return res.status(400).json({ detail: 'The attached files could not be loaded.' });
   await proxyEnterprise(req, res, 'The attached files could not be loaded.', (signal) => forwardUpload({
-    userId: req.user?.id || '',
-    repo: erpRepository,
-    config: optionalErpConfig(),
     ragBase: ragApiBaseFromEnv(),
     method: 'GET',
     path: `/api/uploads?conversation_id=${encodeURIComponent(conversationId)}`,
@@ -179,13 +111,10 @@ export const listErpUploads = async (req: Request, res: Response) => {
   }));
 };
 
-export const getErpUpload = async (req: Request, res: Response) => {
+export const getAiUpload = async (req: Request, res: Response) => {
   const id = uploadIdFrom(firstParam(req.params.id));
   if (!id) return res.status(400).json({ detail: 'That file is not in this chat.' });
   await proxyEnterprise(req, res, 'That file is not in this chat.', (signal) => forwardUpload({
-    userId: req.user?.id || '',
-    repo: erpRepository,
-    config: optionalErpConfig(),
     ragBase: ragApiBaseFromEnv(),
     method: 'GET',
     path: `/api/uploads/${encodeURIComponent(id)}`,
@@ -193,29 +122,17 @@ export const getErpUpload = async (req: Request, res: Response) => {
   }));
 };
 
-export const deleteErpUpload = async (req: Request, res: Response) => {
+export const deleteAiUpload = async (req: Request, res: Response) => {
   const id = uploadIdFrom(firstParam(req.params.id));
   const conversationId = conversationIdFrom(req.query.conversation_id);
   if (!id || !conversationId) return res.status(400).json({ detail: 'That file could not be removed.' });
   await proxyEnterprise(req, res, 'That file could not be removed.', (signal) => forwardUpload({
-    userId: req.user?.id || '',
-    repo: erpRepository,
-    config: optionalErpConfig(),
     ragBase: ragApiBaseFromEnv(),
     method: 'DELETE',
     path: `/api/uploads/${encodeURIComponent(id)}?conversation_id=${encodeURIComponent(conversationId)}`,
     signal,
   }));
 };
-
-function optionalErpConfig(): ErpConfig | null {
-  try {
-    return erpConfigFromEnv();
-  } catch (error) {
-    if (error instanceof ErpConfigError) return null;
-    throw error;
-  }
-}
 
 async function proxyEnterprise(
   req: Request,
@@ -236,11 +153,9 @@ async function proxyEnterprise(
     res.status(result.status);
     res.setHeader('Content-Type', result.contentType || 'application/json');
     res.setHeader('Cache-Control', 'no-cache');
-    if (result.disconnected) res.setHeader('X-Erp-Connected', '0');
     return res.send(result.body);
-  } catch (error) {
+  } catch {
     if (abort.signal.aborted || res.writableEnded) return;
-    if (error instanceof ErpConfigError) return res.status(503).json({ detail: error.message });
     return res.status(502).json({ detail: failureDetail });
   } finally {
     res.off('close', onClose);

@@ -17,7 +17,7 @@ export const createAuthApp = ({
   app.set('trust proxy', 1);
 
   app.use(cors({
-    exposedHeaders: ['X-Ai-Tokens-Used', 'X-Erp-Connected'],
+    exposedHeaders: ['X-Ai-Tokens-Used'],
   }));
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: false }));
