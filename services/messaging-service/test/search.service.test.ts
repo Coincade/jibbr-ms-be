@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const prismaMock = vi.hoisted(() => ({
   member: { findMany: vi.fn() },
@@ -15,23 +15,31 @@ vi.mock('../src/config/database.js', () => ({
   default: prismaMock,
 }));
 
-import { performSearch } from '../src/services/search.service.js';
+import { performSearch, setSearchPrismaForTests } from '../src/services/search.service.js';
+
+const previousPrisma = setSearchPrismaForTests(prismaMock as never);
+
+afterAll(() => {
+  setSearchPrismaForTests(previousPrisma);
+});
+
+const db = prismaMock;
 
 describe('search.service', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    prismaMock.workspaceCollaboration.findMany.mockResolvedValue([]);
-    prismaMock.collaborationGroupMembership.findMany.mockResolvedValue([]);
-    prismaMock.channelMember.findMany.mockResolvedValue([]);
-    prismaMock.channel.findMany.mockResolvedValue([]);
-    prismaMock.conversationParticipant.findMany.mockResolvedValue([]);
-    prismaMock.message.findMany.mockResolvedValue([]);
-    prismaMock.attachment.findMany.mockResolvedValue([]);
-    prismaMock.member.findMany.mockResolvedValue([]);
+    db.workspaceCollaboration.findMany.mockResolvedValue([]);
+    db.collaborationGroupMembership.findMany.mockResolvedValue([]);
+    db.channelMember.findMany.mockResolvedValue([]);
+    db.channel.findMany.mockResolvedValue([]);
+    db.conversationParticipant.findMany.mockResolvedValue([]);
+    db.message.findMany.mockResolvedValue([]);
+    db.attachment.findMany.mockResolvedValue([]);
+    db.member.findMany.mockResolvedValue([]);
   });
 
   it('returns empty result when user has no workspace memberships', async () => {
-    prismaMock.member.findMany.mockResolvedValueOnce([]);
+    db.member.findMany.mockResolvedValueOnce([]);
 
     const result = await performSearch('u1', { q: 'hello' });
 
@@ -50,11 +58,11 @@ describe('search.service', () => {
   });
 
   it('builds message filter with link and image constraints', async () => {
-    prismaMock.member.findMany
+    db.member.findMany
       .mockResolvedValueOnce([{ workspaceId: 'w1' }]) // memberships
       .mockResolvedValueOnce([]); // searchUsers member query
-    prismaMock.channelMember.findMany.mockResolvedValue([{ channelId: 'c1' }]);
-    prismaMock.channel.findMany.mockResolvedValue([
+    db.channelMember.findMany.mockResolvedValue([{ channelId: 'c1' }]);
+    db.channel.findMany.mockResolvedValue([
       {
         id: 'c1',
         name: 'general',
@@ -66,27 +74,27 @@ describe('search.service', () => {
         _count: { members: 3 },
       },
     ]);
-    prismaMock.conversationParticipant.findMany.mockResolvedValue([]);
-    prismaMock.message.findMany
+    db.conversationParticipant.findMany.mockResolvedValue([]);
+    db.message.findMany
       .mockResolvedValueOnce([]) // searchMessages
       .mockResolvedValueOnce([]); // searchFiles messages
-    prismaMock.attachment.findMany.mockResolvedValue([]);
+    db.attachment.findMany.mockResolvedValue([]);
 
     await performSearch('u1', { q: 'foo', has: 'link' });
-    const messageWhereLink = prismaMock.message.findMany.mock.calls[0][0].where;
+    const messageWhereLink = db.message.findMany.mock.calls[0][0].where;
     expect(messageWhereLink.AND).toEqual([
       { content: { contains: 'foo', mode: 'insensitive' } },
       { content: { contains: 'http', mode: 'insensitive' } },
     ]);
 
     vi.clearAllMocks();
-    prismaMock.workspaceCollaboration.findMany.mockResolvedValue([]);
-    prismaMock.collaborationGroupMembership.findMany.mockResolvedValue([]);
-    prismaMock.member.findMany
+    db.workspaceCollaboration.findMany.mockResolvedValue([]);
+    db.collaborationGroupMembership.findMany.mockResolvedValue([]);
+    db.member.findMany
       .mockResolvedValueOnce([{ workspaceId: 'w1' }])
       .mockResolvedValueOnce([]);
-    prismaMock.channelMember.findMany.mockResolvedValue([{ channelId: 'c1' }]);
-    prismaMock.channel.findMany.mockResolvedValue([
+    db.channelMember.findMany.mockResolvedValue([{ channelId: 'c1' }]);
+    db.channel.findMany.mockResolvedValue([
       {
         id: 'c1',
         name: 'general',
@@ -98,39 +106,39 @@ describe('search.service', () => {
         _count: { members: 3 },
       },
     ]);
-    prismaMock.conversationParticipant.findMany.mockResolvedValue([]);
-    prismaMock.message.findMany
+    db.conversationParticipant.findMany.mockResolvedValue([]);
+    db.message.findMany
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([]);
-    prismaMock.attachment.findMany.mockResolvedValue([]);
+    db.attachment.findMany.mockResolvedValue([]);
 
     await performSearch('u1', { q: 'foo', has: 'image' });
-    const messageWhereImage = prismaMock.message.findMany.mock.calls[0][0].where;
+    const messageWhereImage = db.message.findMany.mock.calls[0][0].where;
     expect(messageWhereImage.attachments).toEqual({
       some: { mimeType: { startsWith: 'image/' } },
     });
   });
 
   it('includes collaborator workspaces when discovery is enabled', async () => {
-    prismaMock.member.findMany
+    db.member.findMany
       .mockResolvedValueOnce([{ workspaceId: 'w1' }])
       .mockResolvedValueOnce([]);
-    prismaMock.workspaceCollaboration.findMany.mockResolvedValue([
+    db.workspaceCollaboration.findMany.mockResolvedValue([
       {
         workspaceAId: 'w1',
         workspaceBId: 'w2',
         policy: { allowExternalDiscovery: true },
       },
     ]);
-    prismaMock.channelMember.findMany.mockResolvedValue([]);
-    prismaMock.channel.findMany.mockResolvedValue([]);
-    prismaMock.conversationParticipant.findMany.mockResolvedValue([]);
-    prismaMock.message.findMany.mockResolvedValue([]);
-    prismaMock.attachment.findMany.mockResolvedValue([]);
+    db.channelMember.findMany.mockResolvedValue([]);
+    db.channel.findMany.mockResolvedValue([]);
+    db.conversationParticipant.findMany.mockResolvedValue([]);
+    db.message.findMany.mockResolvedValue([]);
+    db.attachment.findMany.mockResolvedValue([]);
 
     await performSearch('u1', { q: 'hello' });
 
-    expect(prismaMock.channel.findMany).toHaveBeenCalledWith(
+    expect(db.channel.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
           workspaceId: { in: expect.arrayContaining(['w1', 'w2']) },
@@ -140,7 +148,7 @@ describe('search.service', () => {
   });
 
   it('computes has_more and totals from all result groups', async () => {
-    prismaMock.member.findMany
+    db.member.findMany
       .mockResolvedValueOnce([{ workspaceId: 'w1' }])
       .mockResolvedValueOnce([
         {
@@ -149,8 +157,8 @@ describe('search.service', () => {
           workspace: { id: 'w1', name: 'Main' },
         },
       ]);
-    prismaMock.channelMember.findMany.mockResolvedValue([{ channelId: 'c1' }]);
-    prismaMock.channel.findMany.mockResolvedValue([
+    db.channelMember.findMany.mockResolvedValue([{ channelId: 'c1' }]);
+    db.channel.findMany.mockResolvedValue([
       {
         id: 'c1',
         name: 'general',
@@ -192,8 +200,8 @@ describe('search.service', () => {
         _count: { members: 5 },
       },
     ]);
-    prismaMock.conversationParticipant.findMany.mockResolvedValue([]);
-    prismaMock.message.findMany
+    db.conversationParticipant.findMany.mockResolvedValue([]);
+    db.message.findMany
       .mockResolvedValueOnce([
         {
           id: 'm1',
@@ -215,7 +223,7 @@ describe('search.service', () => {
         },
       ])
       .mockResolvedValueOnce([{ id: 'm1', channelId: 'c1', userId: 'u1' }]);
-    prismaMock.attachment.findMany.mockResolvedValue([
+    db.attachment.findMany.mockResolvedValue([
       {
         id: 'a1',
         filename: 'hello.png',
@@ -241,11 +249,11 @@ describe('search.service', () => {
   });
 
   it('applies date/user/channel filters in message where clause', async () => {
-    prismaMock.member.findMany
+    db.member.findMany
       .mockResolvedValueOnce([{ workspaceId: 'w1' }])
       .mockResolvedValueOnce([]);
-    prismaMock.channelMember.findMany.mockResolvedValue([{ channelId: 'c1' }]);
-    prismaMock.channel.findMany.mockResolvedValue([
+    db.channelMember.findMany.mockResolvedValue([{ channelId: 'c1' }]);
+    db.channel.findMany.mockResolvedValue([
       {
         id: 'c1',
         name: 'general',
@@ -257,9 +265,9 @@ describe('search.service', () => {
         _count: { members: 3 },
       },
     ]);
-    prismaMock.conversationParticipant.findMany.mockResolvedValue([]);
-    prismaMock.message.findMany.mockResolvedValue([]);
-    prismaMock.attachment.findMany.mockResolvedValue([]);
+    db.conversationParticipant.findMany.mockResolvedValue([]);
+    db.message.findMany.mockResolvedValue([]);
+    db.attachment.findMany.mockResolvedValue([]);
 
     await performSearch('u1', {
       q: 'hello',
@@ -268,25 +276,25 @@ describe('search.service', () => {
       before: '2026-01-05T00:00:00.000Z',
     });
 
-    const where = prismaMock.message.findMany.mock.calls[0][0].where;
+    const where = db.message.findMany.mock.calls[0][0].where;
     expect(where.userId).toBe('u2');
     expect(where.channelId).toBe('c1');
     expect(where.createdAt).toEqual({ lt: new Date('2026-01-05T00:00:00.000Z') });
   });
 
   it('excludes workspace-local public channels in discovery-only partner workspaces', async () => {
-    prismaMock.member.findMany
+    db.member.findMany
       .mockResolvedValueOnce([{ workspaceId: 'w_coincade' }])
       .mockResolvedValueOnce([]);
-    prismaMock.workspaceCollaboration.findMany.mockResolvedValue([
+    db.workspaceCollaboration.findMany.mockResolvedValue([
       {
         workspaceAId: 'w_coincade',
         workspaceBId: 'w_elventive',
         policy: { allowExternalDiscovery: true },
       },
     ]);
-    prismaMock.channelMember.findMany.mockResolvedValue([]);
-    prismaMock.channel.findMany.mockResolvedValue([
+    db.channelMember.findMany.mockResolvedValue([]);
+    db.channel.findMany.mockResolvedValue([
       {
         id: 'c_own_general',
         name: 'General',
@@ -318,9 +326,9 @@ describe('search.service', () => {
         _count: { members: 2 },
       },
     ]);
-    prismaMock.conversationParticipant.findMany.mockResolvedValue([]);
-    prismaMock.message.findMany.mockResolvedValue([]);
-    prismaMock.attachment.findMany.mockResolvedValue([]);
+    db.conversationParticipant.findMany.mockResolvedValue([]);
+    db.message.findMany.mockResolvedValue([]);
+    db.attachment.findMany.mockResolvedValue([]);
 
     const result = await performSearch('u1', { q: '', limit: 20 });
     const channelIds = result.channels.map((c) => c.id);
