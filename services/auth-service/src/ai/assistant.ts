@@ -1,7 +1,7 @@
-const DEFAULT_RAG_API_URL = 'http://192.168.1.15:8000';
-
 export function ragApiBaseFromEnv(env: NodeJS.ProcessEnv = process.env): string {
-  return (env.RAG_API_URL?.trim() || DEFAULT_RAG_API_URL).replace(/\/$/, '');
+  const raw = env.RAG_API_URL?.trim();
+  if (!raw) throw new Error('RAG_API_URL is not set');
+  return raw.replace(/\/$/, '');
 }
 
 export interface AskPayload {

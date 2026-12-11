@@ -3,6 +3,7 @@ import {
   billedTokensFromUpstream,
   forwardAsk,
   forwardUpload,
+  ragApiBaseFromEnv,
   sanitizeAskBody,
 } from '../../src/ai/assistant.js';
 
@@ -62,14 +63,14 @@ describe('Enterprise AI forward', () => {
     }) as typeof fetch;
 
     const result = await forwardAsk({
-      ragBase: 'http://192.168.1.15:8000',
+      ragBase: 'http://assistant.example',
       body: { question: 'How long is the daily working day?', history: [] },
       bypassCache: true,
       fetchImpl,
     });
 
     expect(calls).toEqual([{
-      url: 'http://192.168.1.15:8000/api/ask/stream',
+      url: 'http://assistant.example/api/ask/stream',
       authorization: null,
       bypass: '1',
     }]);
@@ -80,7 +81,7 @@ describe('Enterprise AI forward', () => {
     let authorization: string | null = 'set';
     const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
       authorization = new Headers(init?.headers).get('Authorization');
-      expect(String(input)).toBe('http://192.168.1.15:8000/api/uploads');
+      expect(String(input)).toBe('http://assistant.example/api/uploads');
       expect(init?.method).toBe('POST');
       return new Response(JSON.stringify({ id: 'file_1', status: 'ready' }), {
         status: 200,
@@ -88,7 +89,7 @@ describe('Enterprise AI forward', () => {
       });
     }) as typeof fetch;
     const result = await forwardUpload({
-      ragBase: 'http://192.168.1.15:8000',
+      ragBase: 'http://assistant.example',
       method: 'POST',
       path: '/api/uploads',
       contentType: 'multipart/form-data; boundary=x',
@@ -97,5 +98,10 @@ describe('Enterprise AI forward', () => {
     });
     expect(authorization).toBeNull();
     expect(result.status).toBe(200);
+  });
+
+  it('reads the assistant host from RAG_API_URL', () => {
+    expect(ragApiBaseFromEnv({ RAG_API_URL: 'http://assistant.example/' })).toBe('http://assistant.example');
+    expect(() => ragApiBaseFromEnv({})).toThrow('RAG_API_URL is not set');
   });
 });
