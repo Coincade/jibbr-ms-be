@@ -23,7 +23,9 @@ export async function processMentions(
 
   const mentions = parseMentions(sanitizedContent, jsonContent);
 
-  const mentionedUserIds = mentions.map((m) => m.userId).filter(Boolean);
+  const mentionedUserIds = mentions
+    .map((m) => m.userId)
+    .filter((id) => Boolean(id) && id !== 'jibbr-ai');
 
   const mentionChannelEnabled =
     process.env.MENTION_CHANNEL_ENABLED !== 'false';

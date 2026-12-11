@@ -38,6 +38,28 @@ describe('sanitizeAiChat', () => {
     expect(parsed.chat.messages[1].error).toBe('Stopped before the answer finished.');
   });
 
+  it('leaves the folder alone when a save does not mention one', () => {
+    const parsed = sanitizeAiChat('chat-12345678', {
+      messages: [{ id: 'u1', role: 'user', content: 'Hello', committed: true }],
+    });
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.chat.projectId).toBeUndefined();
+  });
+
+  it('reads a folder id and a move back to the common history', () => {
+    const assigned = sanitizeAiChat('chat-12345678', {
+      projectId: 'project-1',
+      messages: [{ id: 'u1', role: 'user', content: 'Hello', committed: true }],
+    });
+    const cleared = sanitizeAiChat('chat-12345678', {
+      projectId: null,
+      messages: [{ id: 'u1', role: 'user', content: 'Hello', committed: true }],
+    });
+    expect(assigned.ok && assigned.chat.projectId).toBe('project-1');
+    expect(cleared.ok && cleared.chat.projectId).toBe(null);
+  });
+
   it('rejects an empty chat and a mismatched id', () => {
     expect(sanitizeAiChat('chat-12345678', { messages: [] }).ok).toBe(false);
     expect(sanitizeAiChat('chat-12345678', { id: 'other-chat-id', messages: [{ role: 'user', content: 'Hi' }] }).ok).toBe(false);

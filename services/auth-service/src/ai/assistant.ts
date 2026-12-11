@@ -151,6 +151,60 @@ function tryJson(raw: string): unknown {
   }
 }
 
+export interface RoomAskResult {
+  answer: string;
+  sources: { source: string; page: number | null; text: string }[];
+  route: string;
+  error?: string;
+  billed: number;
+}
+
+/** Reads a finished ask stream into one answer. Token pieces are joined as they arrived. */
+export function readAskAnswer(status: number, contentType: string, body: string): RoomAskResult {
+  const billed = billedTokensFromUpstream(status, contentType, body);
+  if (status !== 200 || !contentType.toLowerCase().includes('text/event-stream')) {
+    const payload = tryJson(body);
+    const detail = payload && typeof payload === 'object' && typeof (payload as { detail?: unknown }).detail === 'string'
+      ? (payload as { detail: string }).detail
+      : 'Jibbr AI could not answer this.';
+    return { answer: '', sources: [], route: '', error: detail, billed };
+  }
+  let answer = '';
+  let route = '';
+  const sources: RoomAskResult['sources'] = [];
+  let error = '';
+  for (const block of body.replace(/\r\n/g, '\n').split('\n\n')) {
+    let event = 'message';
+    const data: string[] = [];
+    for (const line of block.split('\n')) {
+      if (line.startsWith('event:')) event = line.slice(6).trim();
+      else if (line.startsWith('data:')) data.push(line.slice(5).trim());
+    }
+    if (data.length === 0) continue;
+    const payload = tryJson(data.join(''));
+    if (!payload || typeof payload !== 'object') continue;
+    const row = payload as Record<string, unknown>;
+    if (event === 'token' && typeof row.text === 'string') answer += row.text;
+    if (event === 'context' && Array.isArray(row.context)) {
+      for (const item of row.context) {
+        if (!item || typeof item !== 'object') continue;
+        const chunk = item as Record<string, unknown>;
+        if (typeof chunk.source !== 'string' || typeof chunk.text !== 'string') continue;
+        sources.push({
+          source: chunk.source,
+          page: typeof chunk.page === 'number' ? chunk.page : null,
+          text: chunk.text.slice(0, 400),
+        });
+      }
+    }
+    if (event === 'done' && typeof row.route === 'string') route = row.route;
+    if (event === 'error') {
+      error = typeof row.detail === 'string' && row.detail.trim() ? row.detail : 'Jibbr AI could not answer this.';
+    }
+  }
+  return { answer: answer.trim(), sources, route, ...(error ? { error } : {}), billed };
+}
+
 function billedFromPayload(payload: unknown): number {
   if (!payload || typeof payload !== 'object') return 0;
   const usage = (payload as { token_usage?: unknown }).token_usage;

@@ -36,6 +36,7 @@ export function parseMentionsFromJSON(
     if (node.type === 'mention' && node.attrs) {
       const attrs = node.attrs;
       const name = attrs.username ?? attrs.label;
+      if (attrs.type === 'assistant' || attrs.id === 'jibbr-ai') return;
       if (attrs.type === 'user' && attrs.id && name) {
         mentions.set(attrs.id, {
           userId: attrs.id,

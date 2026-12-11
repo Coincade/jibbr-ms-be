@@ -25,6 +25,17 @@ describe('socket mention.service', () => {
     expect(result.mentionedUserIds).toEqual(['u2']);
   });
 
+  it('does not treat jibbr ai as a person to notify', async () => {
+    const { processMentions } = await vi.importActual<typeof import('../src/services/mention.service.js')>(
+      '../src/services/mention.service.js'
+    );
+    const result = await processMentions('<p>hi</p>', 'u1', null, {
+      type: 'doc',
+      content: [{ type: 'mention', attrs: { id: 'jibbr-ai', type: 'assistant', username: 'Jibbr AI' } }],
+    });
+    expect(result.mentionedUserIds).toEqual([]);
+  });
+
   it('swallows unread-count failures for a channel member', async () => {
     const { NotificationService } = await vi.importActual<
       typeof import('../src/services/notification.service.js')

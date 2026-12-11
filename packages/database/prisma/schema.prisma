@@ -70,19 +70,36 @@ model User {
   collaborationGroupAuditLogs CollaborationGroupAuditLog[]
   huddleSessionsStarted      HuddleSession[]
   aiChats                    AiChat[]
+  aiProjects                 AiProject[]
+}
+
+/// A personal folder for one user's Jibbr AI chats. Deleting it returns those chats to the common history.
+model AiProject {
+  id        String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime
+  chats     AiChat[]
+
+  @@index([userId, updatedAt])
 }
 
 /// One Jibbr AI chat for a user. The id is also the Enterprise AI conversation id.
 model AiChat {
-  id        String   @id
+  id        String     @id
   userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   title     String
   payload   Json
-  createdAt DateTime @default(now())
+  projectId String?
+  project   AiProject? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  createdAt DateTime   @default(now())
   updatedAt DateTime
 
   @@index([userId, updatedAt])
+  @@index([userId, projectId])
 }
 
 model ChannelInvite {
@@ -264,6 +281,8 @@ model Message {
   user              User               @relation(fields: [userId], references: [id])
   mentions          MessageMention[]
   reactions         Reaction[]
+  /// Set on a Jibbr AI reply in a channel, thread, or DM. Absent on ordinary messages.
+  assistantMeta     Json?
 
   // Performance indexes for fast message queries
   @@index([channelId, createdAt(sort: Desc)])

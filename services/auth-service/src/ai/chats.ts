@@ -7,6 +7,7 @@ const MAX_CONTEXT = 12;
 const MAX_CONTEXT_TEXT = 8_000;
 
 const CHAT_ID = /^[A-Za-z0-9_-]{8,64}$/;
+const PROJECT_ID = CHAT_ID;
 const ROUTES = new Set([
   'documents',
   'uploads',
@@ -44,6 +45,11 @@ export interface StoredAiChat {
   updatedAt: number;
   messages: StoredAiMessage[];
   uploads?: StoredAiUpload[];
+  /**
+   * Folder this chat belongs to. `null` is the common history.
+   * Absent means this save does not change the folder already stored.
+   */
+  projectId?: string | null;
 }
 
 export type SanitizeResult =
@@ -87,8 +93,17 @@ export function sanitizeAiChat(id: string, body: unknown): SanitizeResult {
       updatedAt,
       messages,
       uploads,
+      projectId: readProjectId(row),
     },
   };
+}
+
+/** Missing or unreadable means "leave the stored folder alone". */
+function readProjectId(row: Record<string, unknown>): string | null | undefined {
+  if (!Object.prototype.hasOwnProperty.call(row, 'projectId')) return undefined;
+  if (row.projectId === null || row.projectId === '') return null;
+  if (typeof row.projectId === 'string' && PROJECT_ID.test(row.projectId)) return row.projectId;
+  return undefined;
 }
 
 function sanitizeMessages(value: unknown): StoredAiMessage[] {

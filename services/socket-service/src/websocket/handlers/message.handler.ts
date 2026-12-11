@@ -15,6 +15,7 @@ import {
 } from '../../helper.js';
 import { processMentions, createMentionsAndNotifications, updateMentionsForMessage } from '../../services/mention.service.js'; // [mentions]
 import { htmlToCleanText } from '../../libs/htmlToCleanText.js';
+import { answerJibbrAiMention } from '../../services/jibbr-ai-mention.service.js';
 
 /**
  * Handle send message event
@@ -328,6 +329,18 @@ export const handleSendMessage = async (
       id: message.id, // Ensure we use the real message ID
       clientMessageId: payload.clientMessageId,
       ...(parentMessageUpdated && { parentMessageUpdated }),
+    });
+
+    void answerJibbrAiMention({
+      io,
+      askerId: socket.data.user.id,
+      content: contentForDb,
+      channelId: channelId,
+      conversationId: null,
+      replyToId: payload.replyToId ?? null,
+      isThreadReply: Boolean(payload.isThreadReply),
+      attachments,
+      sourceMessageId: message.id,
     });
 
     // OPTIMIZATION: Save attachments and process mentions asynchronously (don't block)

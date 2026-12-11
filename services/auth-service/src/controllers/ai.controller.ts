@@ -11,6 +11,7 @@ import {
 import { aiUsage as aiUsageStore } from '../ai/usage.js';
 import { aiChats } from '../ai/chat-store.js';
 import { sanitizeAiChat } from '../ai/chats.js';
+import { aiProjects, sanitizeAiProject } from '../ai/projects.js';
 
 export const askAi = async (req: Request, res: Response) => {
   const userId = req.user?.id;
@@ -180,6 +181,33 @@ export const saveAiChat = async (req: Request, res: Response) => {
   const saved = await aiChats.save(userId, parsed.chat);
   if (!saved) return res.status(404).json({ detail: 'That chat belongs to another account.' });
   return res.json(saved);
+};
+
+export const listAiProjects = async (req: Request, res: Response) => {
+  const userId = req.user?.id;
+  if (!userId) return res.status(401).json({ status: 401, message: 'Unauthorized' });
+  const projects = await aiProjects.list(userId);
+  return res.json({ projects });
+};
+
+export const saveAiProject = async (req: Request, res: Response) => {
+  const userId = req.user?.id;
+  if (!userId) return res.status(401).json({ status: 401, message: 'Unauthorized' });
+  const id = firstParam(req.params.id);
+  const parsed = sanitizeAiProject(typeof id === 'string' ? id : '', req.body);
+  if (!parsed.ok) return res.status(400).json({ detail: parsed.message });
+  const saved = await aiProjects.save(userId, parsed.project);
+  if (saved === 'full') return res.status(409).json({ detail: 'You can keep 20 projects.' });
+  if (!saved) return res.status(404).json({ detail: 'That project belongs to another account.' });
+  return res.json(saved);
+};
+
+export const removeAiProject = async (req: Request, res: Response) => {
+  const userId = req.user?.id;
+  if (!userId) return res.status(401).json({ status: 401, message: 'Unauthorized' });
+  const id = firstParam(req.params.id);
+  if (typeof id === 'string' && id) await aiProjects.remove(userId, id);
+  return res.status(204).send();
 };
 
 export const removeAiChat = async (req: Request, res: Response) => {

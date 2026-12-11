@@ -266,6 +266,12 @@ const handleConnection = (socket: SocketLike): void => {
   // validateWorkspaceMembershipCached can see Redis miss and reject valid members.
   socket.on('send_message', async (data) => handleSendMessageEvent(socket, data));
   socket.on('edit_message', async (data) => handleEditMessageEvent(socket, data));
+  socket.on('retry_jibbr_ai', async (data) => {
+    const user = socket.data.user as { id?: string } | undefined;
+    if (!user?.id || !data?.messageId) return;
+    const { retryJibbrAiMention } = await import('../services/jibbr-ai-mention.service.js');
+    await retryJibbrAiMention({ io, askerId: user.id, messageId: String(data.messageId) });
+  });
   socket.on('delete_message', async (data) => handleDeleteMessageEvent(socket, data));
   socket.on('forward_message', async (data) => handleForwardMessageEvent(socket, data));
   socket.on('forward_to_direct', async (data) => handleForwardToDirectEvent(socket, data));

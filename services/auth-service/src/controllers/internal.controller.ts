@@ -2,6 +2,93 @@ import { Request, Response } from "express";
 import { renderEmailEjs } from "../helper.js";
 import { emailQueue, emailQueueName } from "../jobs/EmailJob.js";
 import prisma from "../config/database.js";
+import { forwardAsk, forwardUpload, ragApiBaseFromEnv, readAskAnswer } from "../ai/assistant.js";
+import { aiUsage as aiUsageStore } from "../ai/usage.js";
+
+function internalAuthorized(req: Request): boolean {
+  const expected = process.env.INTERNAL_SERVICE_SECRET?.trim();
+  const got = req.get("x-internal-secret")?.trim();
+  return Boolean(expected) && got === expected;
+}
+
+const ROOM_ID = /^[A-Za-z0-9_-]{8,64}$/;
+
+/**
+ * Asks the assistant for one channel, thread, or DM mention.
+ * The socket service is the only caller. Tokens are billed to the person who asked.
+ */
+export const askRoom = async (req: Request, res: Response) => {
+  if (!internalAuthorized(req)) return res.status(401).json({ detail: "Unauthorized" });
+  const userId = typeof req.body?.userId === "string" ? req.body.userId.trim() : "";
+  const question = typeof req.body?.question === "string" ? req.body.question.trim() : "";
+  const roomConversationId = typeof req.body?.roomConversationId === "string" ? req.body.roomConversationId.trim() : "";
+  const files = Array.isArray(req.body?.files) ? req.body.files.slice(0, 5) : [];
+  if (!userId || !question) return res.status(400).json({ detail: "That question could not be sent." });
+
+  const attachmentIds: string[] = [];
+  if (ROOM_ID.test(roomConversationId) && files.length > 0) {
+    const boundary = `----jibbrai${Date.now()}`;
+    const chunks: Buffer[] = [];
+    for (const file of files) {
+      if (!file || typeof file !== "object") continue;
+      const name = typeof file.name === "string" ? file.name.replace(/["\r\n]/g, "") : "file";
+      const mime = typeof file.mimeType === "string" ? file.mimeType : "application/octet-stream";
+      const bytes = typeof file.base64 === "string" ? Buffer.from(file.base64, "base64") : Buffer.alloc(0);
+      if (bytes.byteLength === 0 || bytes.byteLength > 2 * 1024 * 1024) continue;
+      chunks.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: ${mime}\r\n\r\n`));
+      chunks.push(bytes);
+      chunks.push(Buffer.from("\r\n"));
+    }
+    if (chunks.length > 0) {
+      chunks.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="conversation_id"\r\n\r\n${roomConversationId}\r\n--${boundary}--\r\n`));
+      try {
+        const uploaded = await forwardUpload({
+          ragBase: ragApiBaseFromEnv(),
+          method: "POST",
+          path: "/api/uploads",
+          contentType: `multipart/form-data; boundary=${boundary}`,
+          body: Buffer.concat(chunks),
+        });
+        const payload = JSON.parse(uploaded.body) as { uploads?: { id?: string; status?: string }[]; id?: string; status?: string };
+        const rows = Array.isArray(payload.uploads) ? payload.uploads : [payload];
+        for (const row of rows) {
+          if (row && row.status === "ready" && typeof row.id === "string") attachmentIds.push(row.id);
+        }
+      } catch {
+        attachmentIds.length = 0;
+      }
+    }
+  }
+
+  try {
+    const result = await forwardAsk({
+      ragBase: ragApiBaseFromEnv(),
+      body: {
+        question,
+        history: [],
+        model: "flash",
+        ...(attachmentIds.length > 0
+          ? { conversation_id: roomConversationId, attachment_ids: attachmentIds.slice(-5) }
+          : {}),
+      },
+      bypassCache: req.body?.bypassCache === true,
+    });
+    const read = readAskAnswer(result.status, result.contentType, result.body);
+    try {
+      await aiUsageStore.record(userId, read.billed);
+    } catch {
+      // The answer still returns. The running total can catch up on a later ask.
+    }
+    return res.json({
+      answer: read.answer,
+      sources: read.sources,
+      route: read.route,
+      ...(read.error ? { error: read.error } : {}),
+    });
+  } catch {
+    return res.status(502).json({ detail: "The assistant could not be reached." });
+  }
+};
 
 /** Internal: check if an email is registered (has a Jibbr account). Used by messaging-service before sending bridge invites. */
 export const checkEmailRegistered = async (req: Request, res: Response) => {

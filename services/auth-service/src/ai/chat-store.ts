@@ -13,6 +13,7 @@ type ChatRow = {
   title: string;
   updatedAt: Date;
   payload: Prisma.JsonValue;
+  projectId: string | null;
 };
 
 function fromRow(row: ChatRow): StoredAiChat | null {
@@ -25,6 +26,7 @@ function fromRow(row: ChatRow): StoredAiChat | null {
     updatedAt: row.updatedAt.getTime(),
     messages: payload.messages,
     uploads: payload.uploads,
+    projectId: row.projectId,
   };
 }
 
@@ -85,7 +87,19 @@ function savedChat(row: ChatRow, chat: StoredAiChat): StoredAiChat {
     updatedAt: row.updatedAt.getTime(),
     messages: chat.messages,
     uploads: chat.uploads ?? [],
+    projectId: row.projectId,
   };
+}
+
+/** `undefined` keeps the column. A missing project becomes the common history. */
+async function resolveProjectId(userId: string, projectId: string | null | undefined): Promise<string | null | undefined> {
+  if (projectId === undefined) return undefined;
+  if (!projectId) return null;
+  const found = await prisma.aiProject.findFirst({
+    where: { id: projectId, userId },
+    select: { id: true },
+  });
+  return found ? found.id : null;
 }
 
 export const aiChats = {
@@ -111,14 +125,18 @@ export const aiChats = {
     });
     if (existing && existing.userId !== userId) return null;
 
+    const projectId = await resolveProjectId(userId, chat.projectId);
     const data = {
       title: chat.title,
       payload: chatPayload(chat),
       updatedAt: new Date(chat.updatedAt),
+      ...(projectId !== undefined ? { projectId } : {}),
     };
     const saved = existing
       ? await prisma.aiChat.update({ where: { id: chat.id }, data })
-      : await prisma.aiChat.create({ data: { id: chat.id, userId, ...data } });
+      : await prisma.aiChat.create({
+        data: { id: chat.id, userId, ...data, projectId: projectId ?? null },
+      });
 
     await trim(userId);
     return savedChat(saved, chat);
