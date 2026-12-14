@@ -4,6 +4,12 @@ export function ragApiBaseFromEnv(env: NodeJS.ProcessEnv = process.env): string 
   return raw.replace(/\/$/, '');
 }
 
+function serviceKeyHeader(env: NodeJS.ProcessEnv): Record<string, string> {
+  const token = env.RAG_SERVICE_TOKEN?.trim();
+  if (!token) throw new Error('RAG_SERVICE_TOKEN is not set');
+  return { 'X-Enterprise-AI-Key': token };
+}
+
 export interface AskPayload {
   question: string;
   history: { role: 'user' | 'assistant'; content: string }[];
@@ -72,13 +78,14 @@ export interface AskForwardResult {
 }
 
 /**
- * Forwards one question to Enterprise AI. No Authorization header is sent.
- * The Jibbr session is not forwarded.
+ * Forwards one question to Enterprise AI.
+ * The Jibbr session is not forwarded. The service key comes from RAG_SERVICE_TOKEN.
  */
 export async function forwardAsk(options: {
   ragBase: string;
   body: AskPayload;
   bypassCache: boolean;
+  env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
 }): Promise<AskForwardResult> {
@@ -86,6 +93,7 @@ export async function forwardAsk(options: {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: 'text/event-stream',
+    ...serviceKeyHeader(options.env ?? process.env),
   };
   if (options.bypassCache) headers['X-Bypass-Cache'] = '1';
   const response = await fetchImpl(`${options.ragBase.replace(/\/$/, '')}/api/ask/stream`, {
@@ -106,11 +114,15 @@ export async function forwardUpload(options: {
   path: string;
   contentType?: string;
   body?: Uint8Array;
+  env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
 }): Promise<AskForwardResult> {
   const fetchImpl = options.fetchImpl ?? fetch;
-  const headers: Record<string, string> = { Accept: 'application/json' };
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    ...serviceKeyHeader(options.env ?? process.env),
+  };
   if (options.contentType) headers['Content-Type'] = options.contentType;
   const response = await fetchImpl(`${options.ragBase.replace(/\/$/, '')}${options.path}`, {
     method: options.method,

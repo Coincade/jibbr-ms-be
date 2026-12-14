@@ -47,13 +47,14 @@ describe('Enterprise AI forward', () => {
     expect(billedTokensFromUpstream(429, 'application/json', '{"detail":"busy"}')).toBe(0);
   });
 
-  it('asks Enterprise AI with no Authorization header', async () => {
-    const calls: { url: string; authorization: string | null; bypass: string | null }[] = [];
+  it('asks Enterprise AI with the service key and no Authorization header', async () => {
+    const calls: { url: string; authorization: string | null; key: string | null; bypass: string | null }[] = [];
     const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const headers = new Headers(init?.headers);
       calls.push({
         url: String(input),
         authorization: headers.get('Authorization'),
+        key: headers.get('X-Enterprise-AI-Key'),
         bypass: headers.get('X-Bypass-Cache'),
       });
       return new Response('event: done\ndata: {"route":"documents","erp_status":"","cached":false}\n\n', {
@@ -66,12 +67,14 @@ describe('Enterprise AI forward', () => {
       ragBase: 'http://assistant.example',
       body: { question: 'How long is the daily working day?', history: [] },
       bypassCache: true,
+      env: { RAG_SERVICE_TOKEN: 'test-key' },
       fetchImpl,
     });
 
     expect(calls).toEqual([{
       url: 'http://assistant.example/api/ask/stream',
       authorization: null,
+      key: 'test-key',
       bypass: '1',
     }]);
     expect(result.body).not.toContain('Bearer');
@@ -79,8 +82,11 @@ describe('Enterprise AI forward', () => {
 
   it('uploads a chat file with no Authorization header', async () => {
     let authorization: string | null = 'set';
+    let key: string | null = null;
     const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      authorization = new Headers(init?.headers).get('Authorization');
+      const headers = new Headers(init?.headers);
+      authorization = headers.get('Authorization');
+      key = headers.get('X-Enterprise-AI-Key');
       expect(String(input)).toBe('http://assistant.example/api/uploads');
       expect(init?.method).toBe('POST');
       return new Response(JSON.stringify({ id: 'file_1', status: 'ready' }), {
@@ -94,14 +100,23 @@ describe('Enterprise AI forward', () => {
       path: '/api/uploads',
       contentType: 'multipart/form-data; boundary=x',
       body: new Uint8Array([1]),
+      env: { RAG_SERVICE_TOKEN: 'test-key' },
       fetchImpl,
     });
     expect(authorization).toBeNull();
+    expect(key).toBe('test-key');
     expect(result.status).toBe(200);
   });
 
-  it('reads the assistant host from RAG_API_URL', () => {
+  it('reads the assistant host from RAG_API_URL', async () => {
     expect(ragApiBaseFromEnv({ RAG_API_URL: 'http://assistant.example/' })).toBe('http://assistant.example');
     expect(() => ragApiBaseFromEnv({})).toThrow('RAG_API_URL is not set');
+    await expect(forwardAsk({
+      ragBase: 'http://assistant.example',
+      body: { question: 'Hello', history: [] },
+      bypassCache: false,
+      env: {},
+      fetchImpl: fetch,
+    })).rejects.toThrow('RAG_SERVICE_TOKEN is not set');
   });
 });
