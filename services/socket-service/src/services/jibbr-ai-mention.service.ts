@@ -130,18 +130,38 @@ async function readFiles(attachments: { originalName?: string; filename?: string
   return files;
 }
 
+function authServiceBase(): string {
+  const configured = process.env.AUTH_SERVICE_INTERNAL_URL?.trim();
+  if (configured) return configured.replace(/\/$/, '');
+  if (process.env.NODE_ENV === 'production') {
+    console.error('[jibbr-ai] AUTH_SERVICE_INTERNAL_URL is not set; channel mentions cannot reach auth');
+  }
+  return 'http://127.0.0.1:3001';
+}
+
 async function askAuth(body: Record<string, unknown>): Promise<{ answer: string; sources: AssistantMeta['sources']; route: string; error?: string }> {
   const secret = process.env.INTERNAL_SERVICE_SECRET?.trim();
-  const base = (process.env.AUTH_SERVICE_INTERNAL_URL || 'http://127.0.0.1:3001').replace(/\/$/, '');
-  if (!secret) return { answer: '', sources: [], route: '', error: 'Jibbr AI could not answer this.' };
-  const response = await fetch(`${base}/api/internal/ai/room-ask`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-internal-secret': secret },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(120000),
-  });
+  const base = authServiceBase();
+  if (!secret) {
+    console.error('[jibbr-ai] INTERNAL_SERVICE_SECRET is not set');
+    return { answer: '', sources: [], route: '', error: 'Jibbr AI could not answer this.' };
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${base}/api/internal/ai/room-ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-internal-secret': secret },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(120000),
+    });
+  } catch (error) {
+    const cause = error instanceof Error ? (error as { cause?: { code?: string } }).cause : undefined;
+    console.error('[jibbr-ai] could not reach auth at', base, cause?.code || (error instanceof Error ? error.message : 'error'));
+    return { answer: '', sources: [], route: '', error: 'Jibbr AI could not answer this.' };
+  }
   const payload = await response.json().catch(() => null) as { answer?: string; sources?: AssistantMeta['sources']; route?: string; error?: string; detail?: string } | null;
   if (!response.ok || !payload) {
+    console.error('[jibbr-ai] auth rejected the mention', response.status);
     return { answer: '', sources: [], route: '', error: payload?.detail || 'Jibbr AI could not answer this.' };
   }
   return {
