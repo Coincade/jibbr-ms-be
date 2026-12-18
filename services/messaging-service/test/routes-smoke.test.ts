@@ -61,6 +61,7 @@ vi.mock('../src/controllers/workspace.controller.js', () => ({
   hardDeleteWorkspace: handler(),
   getPublicChannels: handler(),
   updateMemberRole: handler(),
+  setMemberActive: handler(),
 }));
 vi.mock('../src/controllers/conversation.controller.js', () => ({
   getOrCreateConversation: handler(),

@@ -395,6 +395,25 @@ async function handleUserEvent(event: StreamEvent) {
       console.log('[Streams] Broadcasted user.deleted event');
       break;
 
+    case 'workspace.access_changed': {
+      const userId = data.userId as string | undefined;
+      const workspaceId = data.workspaceId as string | undefined;
+      if (!userId || !workspaceId || typeof data.isActive !== 'boolean') break;
+      if (data.isActive === false) {
+        const { revokeUserWorkspaceAccess } = await import('../websocket/index.js');
+        revokeUserWorkspaceAccess(userId, workspaceId);
+        break;
+      }
+      const payload = {
+        workspaceId,
+        userId,
+        isActive: true,
+        timestamp: event.timestamp,
+      };
+      ioInstance.to(`user_${userId}`).emit('workspace_access_changed', payload);
+      ioInstance.to(`workspace:${workspaceId}`).emit('workspace_access_changed', payload);
+      break;
+    }
     case 'user.status_changed':
       ioInstance.emit('user_set_status_change', {
         userId: data.userId,

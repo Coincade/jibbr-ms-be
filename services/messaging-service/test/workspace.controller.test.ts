@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const prisma = vi.hoisted(() => ({
   workspace: { findFirst: vi.fn(), create: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn(), delete: vi.fn() },
-  member: { create: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn(), createMany: vi.fn(), deleteMany: vi.fn() },
+  member: { create: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn(), count: vi.fn(), createMany: vi.fn(), deleteMany: vi.fn() },
   channel: { create: vi.fn(), findMany: vi.fn(), deleteMany: vi.fn() },
-  channelMember: { createMany: vi.fn(), deleteMany: vi.fn() },
+  channelMember: { createMany: vi.fn(), create: vi.fn(), findFirst: vi.fn(), update: vi.fn(), deleteMany: vi.fn() },
   reaction: { deleteMany: vi.fn() },
   attachment: { deleteMany: vi.fn() },
   forwardedMessage: { deleteMany: vi.fn() },
@@ -14,9 +14,15 @@ const prisma = vi.hoisted(() => ({
   conversation: { deleteMany: vi.fn() },
   $transaction: vi.fn(async (cb: any) =>
     cb({
-      channelMember: { createMany: prisma.channelMember.createMany },
+      channelMember: {
+        createMany: prisma.channelMember.createMany,
+        create: prisma.channelMember.create,
+        findFirst: prisma.channelMember.findFirst,
+        update: prisma.channelMember.update,
+      },
       channel: { findMany: prisma.channel.findMany },
-      member: { create: prisma.member.create, update: prisma.member.update },
+      member: { create: prisma.member.create, update: prisma.member.update, updateMany: prisma.member.updateMany, count: prisma.member.count },
+      $executeRaw: vi.fn(async () => 0),
     })
   ),
 }));
@@ -25,6 +31,7 @@ const formatError = vi.hoisted(() => vi.fn(() => ({ field: 'invalid' })));
 const generateCode = vi.hoisted(() => vi.fn(() => 'ABC123'));
 const getEmailDomain = vi.hoisted(() => vi.fn((email: string) => email.split('@')[1] || null));
 const publishWorkspaceEvent = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+const publishWorkspaceAccessChanged = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 const canAccessWorkspaceResource = vi.hoisted(() => vi.fn(async () => true));
 const enqueueMembershipOutboxEvent = vi.hoisted(() => vi.fn(async () => {}));
 
@@ -32,7 +39,7 @@ vi.mock('../src/helper.js', () => ({ formatError }));
 vi.mock('../src/config/database.js', () => ({ default: prisma }));
 vi.mock('../src/helpers/generateCode.js', () => ({ default: generateCode }));
 vi.mock('../src/helpers/domainUtils.js', () => ({ getEmailDomain }));
-vi.mock('../src/services/streams-publisher.service.js', () => ({ publishWorkspaceEvent }));
+vi.mock('../src/services/streams-publisher.service.js', () => ({ publishWorkspaceEvent, publishWorkspaceAccessChanged }));
 vi.mock('../src/helpers/collaborationAccess.js', () => ({ canAccessWorkspaceResource }));
 vi.mock('../src/services/membership-outbox.service.js', () => ({ enqueueMembershipOutboxEvent }));
 vi.mock('../src/helpers/collaborationRevokeCleanup.js', () => ({
@@ -51,6 +58,7 @@ import {
   joinWorkspaceByCode,
   leaveWorkspace,
   softDeleteWorkspace,
+  setMemberActive,
   updateMemberRole,
   updateWorkspace,
 } from '../src/controllers/workspace.controller.js';
@@ -274,5 +282,74 @@ describe('workspace.controller', () => {
     const res = createRes();
     await updateMemberRole(req, res);
     expect(res.status).toHaveBeenCalledWith(403);
+  });
+
+  it('joinWorkspace refuses a person whose access was turned off', async () => {
+    prisma.workspace.findUnique.mockResolvedValue({ id: 'w1' });
+    prisma.member.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'm-old', isActive: false });
+    const req: any = { user: { id: 'u1' }, params: { id: 'w1' }, body: { joinCode: '123456' } };
+    const res = createRes();
+    await joinWorkspace(req, res);
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(prisma.member.create).not.toHaveBeenCalled();
+  });
+
+  it('setMemberActive turns off a member and keeps their messages', async () => {
+    prisma.workspace.findFirst.mockResolvedValue({ id: 'w1', userId: 'owner' });
+    prisma.member.findFirst
+      .mockResolvedValueOnce({ role: 'ADMIN' })
+      .mockResolvedValueOnce({
+        id: 'm2',
+        userId: 'u2',
+        role: 'MEMBER',
+        isActive: true,
+        user: { id: 'u2', name: 'Sam', email: 'sam@example.com' },
+      });
+    const req: any = { user: { id: 'admin' }, params: { id: 'w1', memberId: 'm2' }, body: { isActive: false } };
+    const res = createRes();
+    await setMemberActive(req, res);
+    expect(prisma.member.updateMany).toHaveBeenCalled();
+    expect(publishWorkspaceAccessChanged).toHaveBeenCalledWith({ userId: 'u2', workspaceId: 'w1', isActive: false });
+    expect(res.status).toHaveBeenCalledWith(200);
+  });
+
+  it('setMemberActive refuses to turn off the last admin', async () => {
+    prisma.workspace.findFirst.mockResolvedValue({ id: 'w1', userId: 'owner' });
+    prisma.member.findFirst
+      .mockResolvedValueOnce({ role: 'ADMIN' })
+      .mockResolvedValueOnce({
+        id: 'm2',
+        userId: 'u2',
+        role: 'ADMIN',
+        isActive: true,
+        user: { id: 'u2', name: 'Sam', email: 'sam@example.com' },
+      });
+    prisma.member.count.mockResolvedValue(0);
+    const req: any = { user: { id: 'admin' }, params: { id: 'w1', memberId: 'm2' }, body: { isActive: false } };
+    const res = createRes();
+    await setMemberActive(req, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(prisma.member.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('setMemberActive turns access back on and restores General', async () => {
+    prisma.workspace.findFirst.mockResolvedValue({ id: 'w1', userId: 'owner' });
+    prisma.member.findFirst
+      .mockResolvedValueOnce({ role: 'ADMIN' })
+      .mockResolvedValueOnce({
+        id: 'm2',
+        userId: 'u2',
+        role: 'MEMBER',
+        isActive: false,
+        user: { id: 'u2', name: 'Sam', email: 'sam@example.com' },
+      });
+    prisma.channel.findMany.mockResolvedValue([{ id: 'general', name: 'General' }]);
+    prisma.channelMember.findFirst.mockResolvedValue({ id: 'cm1', isActive: false });
+    const req: any = { user: { id: 'admin' }, params: { id: 'w1', memberId: 'm2' }, body: { isActive: true } };
+    const res = createRes();
+    await setMemberActive(req, res);
+    expect(prisma.member.update).toHaveBeenCalled();
+    expect(prisma.channelMember.update).toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(200);
   });
 });

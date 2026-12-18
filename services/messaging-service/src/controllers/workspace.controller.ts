@@ -6,7 +6,7 @@ import generateCode from "../helpers/generateCode.js";
 import { getEmailDomain } from "../helpers/domainUtils.js";
 import { createWorkspaceSchema, joinWorkspaceSchema, joinWorkspaceByCodeSchema } from "../validation/workspace.validations.js";
 import { ZodError } from "zod";
-import { publishWorkspaceEvent } from "../services/streams-publisher.service.js";
+import { publishWorkspaceAccessChanged, publishWorkspaceEvent } from "../services/streams-publisher.service.js";
 import { canAccessWorkspaceResource } from "../helpers/collaborationAccess.js";
 import { enqueueMembershipOutboxEvent } from "../services/membership-outbox.service.js";
 import { cleanupUserLeavingWorkspace } from "../helpers/collaborationRevokeCleanup.js";
@@ -358,10 +358,22 @@ export const getWorkspaceMembers = async (req: Request, res: Response) => {
     if (!canAccess) {
       return res.status(403).json({ message: "You don't have access to this workspace" });
     }
+    const includeInactive = req.query?.includeInactive === "1" || req.query?.includeInactive === "true";
+    let canSeeInactive = false;
+    if (includeInactive) {
+      const caller = await prisma.member.findFirst({
+        where: {
+          userId: user.id,
+          workspaceId: workspace.id,
+          isActive: true,
+        },
+      });
+      canSeeInactive = workspace.userId === user.id || caller?.role === "ADMIN";
+    }
     const members = await prisma.member.findMany({
       where: {
         workspaceId: workspace.id,
-        isActive: true
+        ...(canSeeInactive ? {} : { isActive: true }),
       },
       include: {
         user: {
@@ -373,7 +385,13 @@ export const getWorkspaceMembers = async (req: Request, res: Response) => {
         }
       }
     });
-    return res.status(200).json({ message: "Members fetched successfully", data: members });
+    return res.status(200).json({
+      message: "Members fetched successfully",
+      data: members.map((member) => ({
+        ...member,
+        isOwner: Boolean(workspace.userId) && member.userId === workspace.userId,
+      })),
+    });
   } catch (error) {
     if (error instanceof ZodError) {
       const errors = formatError(error);
@@ -404,17 +422,8 @@ export const joinWorkspace = async (req: Request, res: Response) => {
       return res.status(422).json({ message: "Workspace not found" });
     }
 
-    const existingMember = await prisma.member.findFirst({
-      where: {
-        userId: user.id,
-        workspaceId: workspace.id,
-        isActive: true
-      },
-    });
-
-    if (existingMember) {
-      return res.status(422).json({ message: "You are already a member of this workspace" });
-    }
+    const blocked = await inactiveMembershipResponse(res, user.id, workspace.id);
+    if (blocked) return blocked;
     
     const { member } = await prisma.$transaction(async (tx) => {
       const createdMember = await tx.member.create({
@@ -497,17 +506,8 @@ export const joinWorkspaceByCode = async (req: Request, res: Response) => {
       return res.status(404).json({ message: "Workspace not found. Check the join code and ensure you belong to the same organization." });
     }
 
-    const existingMember = await prisma.member.findFirst({
-      where: {
-        userId: user.id,
-        workspaceId: workspace.id,
-        isActive: true,
-      },
-    });
-
-    if (existingMember) {
-      return res.status(422).json({ message: "You are already a member of this workspace" });
-    }
+    const blocked = await inactiveMembershipResponse(res, user.id, workspace.id);
+    if (blocked) return blocked;
 
     await prisma.$transaction(async (tx) => {
       await tx.member.create({
@@ -1083,3 +1083,190 @@ export const updateMemberRole = async (req: Request, res: Response) => {
     return res.status(500).json({ message: "Internal server error" });
   }
 };
+
+async function inactiveMembershipResponse(res: Response, userId: string, workspaceId: string) {
+  const activeMember = await prisma.member.findFirst({
+    where: { userId, workspaceId, isActive: true },
+  });
+  if (activeMember) {
+    return res.status(422).json({ message: "You are already a member of this workspace" });
+  }
+  const inactiveMember = await prisma.member.findFirst({
+    where: { userId, workspaceId, isActive: false },
+  });
+  if (inactiveMember) {
+    return res.status(403).json({ message: "An admin has to restore your access to this workspace." });
+  }
+  return null;
+}
+
+async function restoreDefaultChannels(
+  tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
+  userId: string,
+  workspaceId: string,
+) {
+  const defaultChannels = await tx.channel.findMany({
+    where: {
+      workspaceId,
+      deletedAt: null,
+      name: { in: ["General", "TownHall"] },
+    },
+  });
+  for (const channel of defaultChannels) {
+    const existing = await tx.channelMember.findFirst({
+      where: { channelId: channel.id, userId },
+    });
+    if (existing?.isActive) continue;
+    if (existing) {
+      await tx.channelMember.update({
+        where: { id: existing.id },
+        data: { isActive: true },
+      });
+    } else {
+      await tx.channelMember.create({
+        data: { userId, channelId: channel.id },
+      });
+    }
+    await enqueueMembershipOutboxEvent(tx, "membership.channel.updated", {
+      userId,
+      channelId: channel.id,
+      action: "add",
+    });
+  }
+}
+
+export const setMemberActive = async (req: Request, res: Response) => {
+  try {
+    const user = req.user;
+    if (!user) {
+      return res.status(422).json({ message: "User not found" });
+    }
+    const workspaceId = req.params.id;
+    const memberId = req.params.memberId;
+    const isActive = req.body?.isActive;
+    if (typeof isActive !== "boolean") {
+      return res.status(400).json({ message: "isActive must be true or false" });
+    }
+
+    const workspace = await prisma.workspace.findFirst({
+      where: { id: workspaceId, isActive: true, deletedAt: null },
+    });
+    if (!workspace) {
+      return res.status(422).json({ message: "Workspace not found" });
+    }
+
+    const requestingMember = await prisma.member.findFirst({
+      where: { userId: user.id, workspaceId, isActive: true },
+    });
+    const isWorkspaceCreator = workspace.userId === user.id;
+    if (!isWorkspaceCreator && requestingMember?.role !== "ADMIN") {
+      return res.status(403).json({ message: "Only workspace admins can change workspace access" });
+    }
+
+    const targetMember = await prisma.member.findFirst({
+      where: { id: memberId, workspaceId },
+      include: { user: { select: { id: true, name: true, email: true } } },
+    });
+    if (!targetMember) {
+      return res.status(422).json({ message: "Member not found in this workspace" });
+    }
+
+    if (isActive === targetMember.isActive) {
+      return res.status(200).json({
+        message: isActive ? "Workspace access is already on" : "Workspace access is already off",
+        data: {
+          memberId: targetMember.id,
+          userId: targetMember.userId,
+          userName: targetMember.user.name,
+          isActive: targetMember.isActive,
+          role: targetMember.role,
+          workspaceId,
+        },
+      });
+    }
+
+    if (!isActive) {
+      if (targetMember.userId === user.id) {
+        return res.status(400).json({ message: "Cannot disable your own access" });
+      }
+      if (targetMember.userId === workspace.userId) {
+        return res.status(400).json({ message: "Cannot disable the workspace owner" });
+      }
+      if (targetMember.role === "ADMIN") {
+        const adminCount = await prisma.member.count({
+          where: { workspaceId, isActive: true, role: "ADMIN", userId: { not: targetMember.userId } },
+        });
+        if (adminCount < 1) {
+          return res.status(400).json({ message: "The last admin has to stay active" });
+        }
+      }
+      await prisma.$transaction(async (tx) => {
+        if (targetMember.role === "ADMIN") {
+          await tx.$executeRaw`
+            SELECT pg_advisory_xact_lock(hashtextextended(${`workspace-access:${workspaceId}`}, 0))
+          `;
+          const otherAdmins = await tx.member.count({
+            where: { workspaceId, isActive: true, role: "ADMIN", userId: { not: targetMember.userId } },
+          });
+          if (otherAdmins < 1) {
+            throw new MemberAccessError(400, "The last admin has to stay active");
+          }
+        }
+        await tx.member.updateMany({
+          where: { workspaceId, userId: targetMember.userId, isActive: true },
+          data: { isActive: false },
+        });
+        await cleanupUserLeavingWorkspace(tx, targetMember.userId, workspaceId);
+      });
+    } else {
+      await prisma.$transaction(async (tx) => {
+        await tx.member.update({
+          where: { id: targetMember.id },
+          data: { isActive: true },
+        });
+        await restoreDefaultChannels(tx, targetMember.userId, workspaceId);
+      });
+    }
+
+    try {
+      await publishWorkspaceAccessChanged({
+        userId: targetMember.userId,
+        workspaceId,
+        isActive,
+      });
+    } catch (error) {
+      console.error("[workspace] Failed to publish workspace access change:", error);
+    }
+
+    return res.status(200).json({
+      message: isActive
+        ? `${targetMember.user.name ?? "This person"} can open this workspace again`
+        : `${targetMember.user.name ?? "This person"} no longer has access to this workspace`,
+      data: {
+        memberId: targetMember.id,
+        userId: targetMember.userId,
+        userName: targetMember.user.name,
+        isActive,
+        role: targetMember.role,
+        workspaceId,
+      },
+    });
+  } catch (error) {
+    if (error instanceof MemberAccessError) {
+      return res.status(error.status).json({ message: error.message });
+    }
+    if (error instanceof ZodError) {
+      const errors = formatError(error);
+      return res.status(422).json({ message: "Invalid data", errors });
+    }
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+class MemberAccessError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}

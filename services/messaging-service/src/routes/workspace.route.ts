@@ -1,5 +1,5 @@
 import express, { RequestHandler } from "express";
-import { createWorkspace, getAllWorkspaces, getWorkspace, getAllWorkspacesForUser, getWorkspaceMembers, joinWorkspace, joinWorkspaceByCode, leaveWorkspace, updateWorkspace, softDeleteWorkspace, hardDeleteWorkspace, getPublicChannels, updateMemberRole } from "../controllers/workspace.controller.js";
+import { createWorkspace, getAllWorkspaces, getWorkspace, getAllWorkspacesForUser, getWorkspaceMembers, joinWorkspace, joinWorkspaceByCode, leaveWorkspace, updateWorkspace, softDeleteWorkspace, hardDeleteWorkspace, getPublicChannels, updateMemberRole, setMemberActive } from "../controllers/workspace.controller.js";
 import { authMiddleware } from "@jibbr/auth-middleware";
 import roleMiddleware from "../middleware/Role.middleware.js";
 
@@ -21,6 +21,12 @@ router.put("/:id/members/:memberId/role",
     authMiddleware(process.env.JWT_SECRET!) as unknown as RequestHandler, 
     roleMiddleware(["ADMIN"]) as unknown as RequestHandler, 
     updateMemberRole as unknown as RequestHandler
+);
+
+router.put("/:id/members/:memberId/status",
+    authMiddleware(process.env.JWT_SECRET!) as unknown as RequestHandler,
+    roleMiddleware(["ADMIN"]) as unknown as RequestHandler,
+    setMemberActive as unknown as RequestHandler
 );
 
 router.put("/:id", 

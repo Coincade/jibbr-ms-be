@@ -1102,6 +1102,25 @@ export const revokeUserChannelAccess = (userId: string, channelId: string): void
 /**
  * Clear per-socket conversation privileges, leave the room, and notify the user.
  */
+export const revokeUserWorkspaceAccess = (userId: string, workspaceId: string): void => {
+  const payload = {
+    workspaceId,
+    userId,
+    isActive: false,
+    reason: 'membership_disabled',
+    timestamp: new Date().toISOString(),
+  };
+  io.to(getWorkspaceRoomKey(workspaceId)).emit('workspace_access_changed', payload);
+  const sockets = onlineUsers.get(userId);
+  if (sockets) {
+    for (const socket of sockets) {
+      (socket.data as any).allowedWorkspaces?.delete(workspaceId);
+      socket.leave(getWorkspaceRoomKey(workspaceId));
+    }
+  }
+  sendToUser(userId, 'workspace_access_changed', payload);
+};
+
 export const revokeUserConversationAccess = (userId: string, conversationId: string): void => {
   const sockets = onlineUsers.get(userId);
   if (sockets) {

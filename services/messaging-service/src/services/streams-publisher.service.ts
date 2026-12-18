@@ -186,6 +186,21 @@ export async function publishConversationMembershipUpdatedEvent(payload: {
 export const publishChannelMembershipUpdatedEventNow = publishChannelMembershipUpdatedEvent;
 export const publishConversationMembershipUpdatedEventNow = publishConversationMembershipUpdatedEvent;
 
+export async function publishWorkspaceAccessChanged(payload: {
+  userId: string;
+  workspaceId: string;
+  isActive: boolean;
+}) {
+  const event: StreamEvent = {
+    eventId: randomUUID(),
+    type: 'workspace.access_changed',
+    data: payload,
+    timestamp: new Date().toISOString(),
+    source: 'messaging-service',
+  };
+  await publishEvent(STREAMS.USER_EVENTS, event);
+}
+
 export async function publishWorkspaceEvent(
   type: 'workspace.created' | 'workspace.updated' | 'workspace.deleted',
   workspace: any
