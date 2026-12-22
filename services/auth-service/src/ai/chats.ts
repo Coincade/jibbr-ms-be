@@ -37,6 +37,8 @@ export interface StoredAiMessage {
   requestedModel?: 'flash' | 'pro';
   model?: 'flash' | 'pro';
   context?: Array<{ source: string; page: number | null; section: string; type: string; text: string }>;
+  vote?: 'up' | 'down';
+  voteComment?: string;
 }
 
 export interface StoredAiChat {
@@ -122,6 +124,12 @@ function sanitizeMessages(value: unknown): StoredAiMessage[] {
     const requestedModel = row.requestedModel === 'flash' || row.requestedModel === 'pro' ? row.requestedModel : undefined;
     const model = row.model === 'flash' || row.model === 'pro' ? row.model : undefined;
     const route = typeof row.route === 'string' && ROUTES.has(row.route) ? row.route : undefined;
+    const vote = row.role === 'assistant' && row.committed === true && !error && (row.vote === 'up' || row.vote === 'down')
+      ? row.vote
+      : undefined;
+    const voteComment = vote === 'down' && typeof row.voteComment === 'string' && row.voteComment.trim()
+      ? row.voteComment.trim().slice(0, 2000)
+      : undefined;
     messages.push({
       id: typeof row.id === 'string' && row.id.trim() ? row.id.trim().slice(0, 64) : `${row.role}-${messages.length}`,
       role: row.role,
@@ -132,6 +140,8 @@ function sanitizeMessages(value: unknown): StoredAiMessage[] {
       ...(requestedModel ? { requestedModel } : {}),
       ...(model ? { model } : {}),
       ...(context.length > 0 ? { context } : {}),
+      ...(vote ? { vote } : {}),
+      ...(voteComment ? { voteComment } : {}),
     });
   }
   return messages;

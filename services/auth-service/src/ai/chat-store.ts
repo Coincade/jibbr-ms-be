@@ -56,6 +56,8 @@ function messageJson(message: StoredAiMessage): Prisma.InputJsonObject {
     requestedModel: message.requestedModel,
     model: message.model,
     context: context && context.length > 0 ? context : undefined,
+    vote: message.vote,
+    voteComment: message.voteComment,
   });
 }
 

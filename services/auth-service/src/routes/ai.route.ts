@@ -3,14 +3,19 @@ import {
   aiUsage,
   askAi,
   assistantHealth,
+  clearAiFeedback,
+  countAiFeedbackPrompt,
   deleteAiUpload,
+  finishAiFeedbackPrompt,
   getAiUpload,
   listAiChats,
   listAiProjects,
   listAiUploads,
+  readAiFeedbackPrompt,
   removeAiChat,
   removeAiProject,
   saveAiChat,
+  saveAiFeedback,
   saveAiProject,
   uploadToAi,
 } from '../controllers/ai.controller.js';
@@ -22,6 +27,11 @@ const protect = authMiddleware as unknown as RequestHandler;
 router.post('/ask/stream', protect, askAi as unknown as RequestHandler);
 router.get('/usage', protect, aiUsage as unknown as RequestHandler);
 router.get('/assistant-health', protect, assistantHealth as unknown as RequestHandler);
+router.post('/feedback', protect, saveAiFeedback as unknown as RequestHandler);
+router.delete('/feedback/:messageId', protect, clearAiFeedback as unknown as RequestHandler);
+router.get('/feedback-prompt', protect, readAiFeedbackPrompt as unknown as RequestHandler);
+router.post('/feedback-prompt/count', protect, countAiFeedbackPrompt as unknown as RequestHandler);
+router.post('/feedback-prompt/done', protect, finishAiFeedbackPrompt as unknown as RequestHandler);
 router.post('/uploads', protect, uploadToAi as unknown as RequestHandler);
 router.get('/uploads', protect, listAiUploads as unknown as RequestHandler);
 router.get('/uploads/:id', protect, getAiUpload as unknown as RequestHandler);

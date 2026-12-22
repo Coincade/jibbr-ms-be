@@ -40,6 +40,10 @@ model User {
   aiTokenBalance           Int                         @default(100000)
   /// Running total of billed tokens. Cache hits add nothing. There is no cap.
   aiTokensUsed             Int                         @default(0)
+  /// Finished Jibbr AI answers since the last usefulness prompt.
+  aiFeedbackAnswered       Int                         @default(0)
+  /// Next prompt after this many answers. 0 means the threshold is not chosen yet. 20 to 25 once set.
+  aiFeedbackNext           Int                         @default(0)
   createdAt                DateTime                    @default(now())
   image                    String?
   updatedAt                DateTime                    @default(now()) @updatedAt

@@ -12,6 +12,8 @@ import { aiUsage as aiUsageStore } from '../ai/usage.js';
 import { aiChats } from '../ai/chat-store.js';
 import { sanitizeAiChat } from '../ai/chats.js';
 import { aiProjects, sanitizeAiProject } from '../ai/projects.js';
+import { feedbackMessageId, forwardFeedback, sanitizeFeedbackBody } from '../ai/feedback.js';
+import { aiFeedbackPrompt } from '../ai/feedback-prompt.js';
 
 export const askAi = async (req: Request, res: Response) => {
   const userId = req.user?.id;
@@ -208,6 +210,61 @@ export const removeAiProject = async (req: Request, res: Response) => {
   const id = firstParam(req.params.id);
   if (typeof id === 'string' && id) await aiProjects.remove(userId, id);
   return res.status(204).send();
+};
+
+export const saveAiFeedback = async (req: Request, res: Response) => {
+  const userId = req.user?.id;
+  if (!userId) return res.status(401).json({ status: 401, message: 'Unauthorized' });
+  const parsed = sanitizeFeedbackBody(req.body, userId);
+  if (!parsed.ok) return res.status(400).json({ detail: parsed.message });
+  await proxyEnterprise(req, res, 'That vote could not be saved.', (signal) => forwardFeedback({
+    ragBase: ragApiBaseFromEnv(),
+    method: 'POST',
+    path: '/api/feedback',
+    body: parsed.body,
+    signal,
+  }));
+};
+
+export const clearAiFeedback = async (req: Request, res: Response) => {
+  const messageId = feedbackMessageId(firstParam(req.params.messageId));
+  if (!messageId) return res.status(400).json({ detail: 'That vote could not be cleared.' });
+  await proxyEnterprise(req, res, 'That vote could not be cleared.', (signal) => forwardFeedback({
+    ragBase: ragApiBaseFromEnv(),
+    method: 'DELETE',
+    path: `/api/feedback/${encodeURIComponent(messageId)}`,
+    signal,
+  }));
+};
+
+export const readAiFeedbackPrompt = async (req: Request, res: Response) => {
+  const userId = req.user?.id;
+  if (!userId) return res.status(401).json({ status: 401, message: 'Unauthorized' });
+  try {
+    return res.json(await aiFeedbackPrompt.read(userId));
+  } catch {
+    return res.status(503).json({ detail: 'The feedback prompt could not be read.' });
+  }
+};
+
+export const countAiFeedbackPrompt = async (req: Request, res: Response) => {
+  const userId = req.user?.id;
+  if (!userId) return res.status(401).json({ status: 401, message: 'Unauthorized' });
+  try {
+    return res.json(await aiFeedbackPrompt.count(userId));
+  } catch {
+    return res.status(503).json({ detail: 'The feedback prompt could not be updated.' });
+  }
+};
+
+export const finishAiFeedbackPrompt = async (req: Request, res: Response) => {
+  const userId = req.user?.id;
+  if (!userId) return res.status(401).json({ status: 401, message: 'Unauthorized' });
+  try {
+    return res.json(await aiFeedbackPrompt.finish(userId));
+  } catch {
+    return res.status(503).json({ detail: 'The feedback prompt could not be updated.' });
+  }
 };
 
 export const removeAiChat = async (req: Request, res: Response) => {

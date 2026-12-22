@@ -20,6 +20,15 @@ describe('sanitizeAiChat', () => {
     if (!parsed.ok) return;
     expect(parsed.chat.messages).toHaveLength(2);
     expect(parsed.chat.messages[1].committed).toBe(true);
+    const voted = sanitizeAiChat('chat-12345678', {
+      messages: [
+        { id: 'u1', role: 'user', content: 'What is the leave policy?', committed: true },
+        { id: 'a1', role: 'assistant', content: 'Ten days.', committed: true, vote: 'down', voteComment: 'Too short.' },
+        { id: 'a2', role: 'assistant', content: 'Nope', committed: false, vote: 'up' },
+      ],
+    });
+    expect(voted.ok && voted.chat.messages[1]).toEqual(expect.objectContaining({ vote: 'down', voteComment: 'Too short.' }));
+    expect(voted.ok && voted.chat.messages[2].vote).toBeUndefined();
     expect(parsed.chat.uploads).toEqual([
       expect.objectContaining({ id: 'file-1', placed: true, messageId: 'u1' }),
     ]);
