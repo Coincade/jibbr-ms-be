@@ -27,6 +27,9 @@ describe('shareFileRejection', () => {
     expect(shareFileRejection({ mimetype: 'application/zip', originalname: 'bundle.zip', size: 100 })).toBe(
       "Other files can't be shared in this workspace."
     );
+    expect(shareFileRejection({ mimetype: 'text/markdown', originalname: 'readme.md', size: 100 })).toBe(
+      "Other files can't be shared in this workspace."
+    );
   });
 
   it('rejects a shareable file larger than 2MB', () => {

@@ -33,4 +33,26 @@ describe('file share policy', () => {
   it('ignores a size that is not one of the admin options', () => {
     expect(normalizeFileSharePolicy({ fileUploadMaxMb: 15 }).maxMb).toBe(2);
   });
+
+  it('allows txt, zip, and markdown when Other is on', () => {
+    const policy = normalizeFileSharePolicy({
+      allowedFileTypes: ['images', 'pdf', 'word', 'spreadsheets', 'presentations', 'other'],
+    });
+    expect(shareFileRejection({ mimetype: 'text/plain', originalname: 'notes.txt', size: 100 }, policy)).toBeNull();
+    expect(shareFileRejection({ mimetype: 'application/zip', originalname: 'bundle.zip', size: 100 }, policy)).toBeNull();
+    expect(
+      shareFileRejection({ mimetype: 'application/x-zip-compressed', originalname: 'bundle.zip', size: 100 }, policy)
+    ).toBeNull();
+    expect(shareFileRejection({ mimetype: 'text/markdown', originalname: 'readme.md', size: 100 }, policy)).toBeNull();
+    expect(
+      shareFileRejection({ mimetype: 'application/octet-stream', originalname: 'readme.md', size: 100 }, policy)
+    ).toBeNull();
+  });
+
+  it('rejects txt, zip, and markdown when Other is off', () => {
+    const policy = defaultFileSharePolicy();
+    expect(shareFileRejection({ mimetype: 'text/plain', originalname: 'notes.txt', size: 100 }, policy)).toMatch(/Other/);
+    expect(shareFileRejection({ mimetype: 'application/zip', originalname: 'bundle.zip', size: 100 }, policy)).toMatch(/Other/);
+    expect(shareFileRejection({ mimetype: 'text/markdown', originalname: 'readme.md', size: 100 }, policy)).toMatch(/Other/);
+  });
 });

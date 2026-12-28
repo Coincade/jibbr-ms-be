@@ -43,7 +43,7 @@ const EXT_TYPE: Array<{ ext: RegExp; type: FileShareTypeId }> = [
   { ext: /\.(xlsx?|csv)$/i, type: 'spreadsheets' },
   { ext: /\.pptx?$/i, type: 'presentations' },
   { ext: /\.(mp4|m4v|mov|webm|mkv|avi|mpeg|mpg|wmv|flv|3gp|3gpp|ogv)$/i, type: 'video' },
-  { ext: /\.(txt|zip)$/i, type: 'other' },
+  { ext: /\.(txt|zip|md|markdown)$/i, type: 'other' },
 ];
 
 const MIME_TYPE: Array<{ test: (mime: string) => boolean; type: FileShareTypeId }> = [
@@ -73,7 +73,13 @@ const MIME_TYPE: Array<{ test: (mime: string) => boolean; type: FileShareTypeId 
   },
   { test: (mime) => mime.startsWith('video/'), type: 'video' },
   {
-    test: (mime) => mime === 'application/zip' || mime === 'application/x-zip-compressed',
+    test: (mime) =>
+      mime === 'application/zip' ||
+      mime === 'application/x-zip-compressed' ||
+      mime === 'application/x-zip' ||
+      mime === 'multipart/x-zip' ||
+      mime === 'text/markdown' ||
+      mime === 'text/x-markdown',
     type: 'other',
   },
 ];

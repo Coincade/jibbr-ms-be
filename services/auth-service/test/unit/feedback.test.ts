@@ -89,11 +89,12 @@ describe('answer feedback', () => {
     });
   });
 
-  it('picks a prompt between 20 and 25 answers', () => {
-    expect(nextFeedbackThreshold(() => 0)).toBe(20);
-    expect(nextFeedbackThreshold(() => 0.999)).toBe(25);
-    expect(promptDue(19, 20)).toBe(false);
-    expect(promptDue(20, 20)).toBe(true);
-    expect(promptDue(25, 0)).toBe(false);
+  it('picks a prompt between 50 and 60 answers', () => {
+    expect(nextFeedbackThreshold(() => 0)).toBe(50);
+    expect(nextFeedbackThreshold(() => 0.999)).toBe(60);
+    expect(promptDue(49, 50)).toBe(false);
+    expect(promptDue(50, 50)).toBe(true);
+    expect(promptDue(60, 0)).toBe(false);
+    expect(promptDue(25, 25)).toBe(false);
   });
 });
