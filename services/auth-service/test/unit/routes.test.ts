@@ -26,6 +26,7 @@ const internalController = vi.hoisted(() => ({
   checkEmailRegistered: vi.fn((_req: any, res: any) =>
     res.status(200).json({ ok: 'checkEmailRegistered' })
   ),
+  askRoom: vi.fn((_req: any, res: any) => res.status(200).json({ ok: 'askRoom' })),
   sendBridgeInviteEmail: vi.fn((_req: any, res: any) =>
     res.status(200).json({ ok: 'sendBridgeInviteEmail' })
   ),
@@ -180,6 +181,17 @@ describe('Routes Wiring Test', () => {
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ ok: 'checkEmailRegistered' });
       expect(internalController.checkEmailRegistered).toHaveBeenCalledTimes(1);
+    });
+
+    it('POST /ai/room-ask calls askRoom', async () => {
+      const app = createTestApp();
+      const res = await request(app).post('/api/internal/ai/room-ask').send({
+        userId: 'user-1',
+        question: 'Summarize the latest messages',
+      });
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ ok: 'askRoom' });
+      expect(internalController.askRoom).toHaveBeenCalledTimes(1);
     });
 
     it('POST /send-bridge-invite calls sendBridgeInviteEmail', async () => {

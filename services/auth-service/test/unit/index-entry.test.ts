@@ -47,6 +47,10 @@ vi.mock('../../src/routes/internal.route.js', () => ({
   default: (req: unknown, res: unknown, next: () => void) => next(),
 }));
 
+vi.mock('../../src/routes/ai.route.js', () => ({
+  default: (req: unknown, res: unknown, next: () => void) => next(),
+}));
+
 vi.mock('../../src/jobs/index.js', () => ({}));
 
 const flushAsync = () => new Promise((resolve) => setImmediate(resolve));

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 afterEach(async () => {
   vi.resetModules();
-  vi.doUnmock('@jibbr/database');
+  vi.doUnmock('@prisma/client');
   vi.doUnmock('nodemailer');
 });
 
@@ -11,7 +11,7 @@ describe('config/database', () => {
     const PrismaClient = vi.fn().mockImplementation(function MockPrisma(this: object) {
       return this;
     });
-    vi.doMock('@jibbr/database', () => ({ PrismaClient }));
+    vi.doMock('@prisma/client', () => ({ PrismaClient }));
     const mod = await import('../../src/config/database.js');
     expect(PrismaClient).toHaveBeenCalledTimes(1);
     expect(PrismaClient).toHaveBeenCalledWith(
