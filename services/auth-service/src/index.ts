@@ -1,12 +1,18 @@
+import { existsSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname } from 'path';
 import dotenv from 'dotenv';
 import path from 'path';
 import { Logger } from '@jibbr/logger';
+import { resolveServiceEnvPath } from '@jibbr/shared-utils';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
-const envPath = path.join(__dirname, '../.env');
+const envPath = resolveServiceEnvPath(path.join(__dirname, '..'));
+
+if (process.env.JIBBR_ENV && !existsSync(envPath)) {
+  throw new Error(`Env file not found: ${envPath}`);
+}
 
 dotenv.config({ path: envPath, override: true });
 

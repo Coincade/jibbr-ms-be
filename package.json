@@ -12,6 +12,8 @@
   "scripts": {
     "build": "turbo run build",
     "dev": "turbo run dev",
+    "dev:staging": "JIBBR_ENV=staging turbo run dev",
+    "dev:prod": "JIBBR_ENV=production turbo run dev",
     "dev:auth": "turbo run dev --filter=auth-service",
     "dev:upload": "turbo run dev --filter=upload-service",
     "dev:messaging": "turbo run dev --filter=messaging-service",

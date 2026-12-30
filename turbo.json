@@ -5,6 +5,8 @@
   "globalDependencies": [".env"],
   "globalEnv": [
     "NODE_ENV",
+    "JIBBR_ENV",
+    "JIBBR_ENV_FILE",
     "JWT_SECRET",
     "RATE_LIMIT_MAX",
     "RATE_LIMIT_WINDOW_MS",

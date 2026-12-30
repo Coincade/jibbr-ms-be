@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 export { shouldNotify, type NotificationPrefsRaw, type NotificationEventMeta } from './notification-preferences';
+export { resolveServiceEnvPath, serviceEnvFileName } from './env-file';
 
 export {
   DESKTOP_CLIENT_ID,
